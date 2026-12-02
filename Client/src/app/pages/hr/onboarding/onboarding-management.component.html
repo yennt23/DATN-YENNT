@@ -558,11 +558,11 @@
   @if (showNoShowModal() && noShowTarget(); as target) {
     <div class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
       <div class="bg-white rounded-2xl max-w-lg w-full border border-slate-200 shadow-2xl overflow-hidden">
-        <div class="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
+        <div class="bg-white text-slate-900 border-b border-slate-200 px-6 py-4 flex items-center justify-between">
           <div class="flex items-center gap-2">
-            <h3 class="font-bold text-base">Xử Lý Không Nhận Việc (No-Show) & Tiếp Nhận Thay Thế</h3>
+            <h3 class="font-bold text-base">Xử Lý Không Nhận Việc (No-Show) &amp; Tiếp Nhận Thay Thế</h3>
           </div>
-          <button type="button" (click)="closeNoShowModal()" class="text-white/80 hover:text-white text-lg cursor-pointer">✕</button>
+          <button type="button" (click)="closeNoShowModal()" class="text-slate-400 hover:text-slate-700 text-lg cursor-pointer">✕</button>
         </div>
 
         <div class="p-6 space-y-4">
@@ -658,9 +658,9 @@
   @if (showSelfServiceQrModal()) {
     <div class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
       <div class="bg-white rounded-2xl max-w-md w-full border border-slate-200 shadow-2xl overflow-hidden">
-        <div class="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
+        <div class="bg-white text-slate-900 border-b border-slate-200 px-6 py-4 flex items-center justify-between">
           <h3 class="font-bold text-sm sm:text-base">Cổng Tự Bổ Sung Hồ Sơ Trúng Tuyển</h3>
-          <button type="button" (click)="showSelfServiceQrModal.set(false)" class="text-white/80 hover:text-white cursor-pointer">✕</button>
+          <button type="button" (click)="showSelfServiceQrModal.set(false)" class="text-slate-400 hover:text-slate-700 cursor-pointer">✕</button>
         </div>
         <div class="p-6 space-y-4 text-center">
           <p class="text-xs text-slate-600">
@@ -695,15 +695,15 @@
   @if (showOfferModal() && offerTarget(); as offerCandidate) {
     <div class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4" (click)="closeOfferModal()">
       <div class="bg-white rounded-2xl max-w-lg w-full border border-slate-200 shadow-2xl overflow-hidden" (click)="$event.stopPropagation()">
-        <div class="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
+        <div class="bg-white text-slate-900 border-b border-slate-200 px-6 py-4 flex items-center justify-between">
           <div class="flex items-center gap-2.5">
-            <span class="w-8 h-8 rounded-lg bg-amber-500 text-white flex items-center justify-center text-sm font-bold">📧</span>
+            <span class="w-8 h-8 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center text-sm font-bold">📧</span>
             <div>
               <h3 class="font-bold text-sm sm:text-base">Gửi Thư Mời Nhận Việc (Offer Letter)</h3>
-              <p class="text-[11px] text-slate-300">Chốt mức lương thỏa thuận &amp; gửi thông báo trúng tuyển qua Email</p>
+              <p class="text-[11px] text-slate-500">Chốt mức lương thỏa thuận &amp; gửi thông báo trúng tuyển qua Email</p>
             </div>
           </div>
-          <button type="button" (click)="closeOfferModal()" class="text-white/80 hover:text-white text-lg cursor-pointer">✕</button>
+          <button type="button" (click)="closeOfferModal()" class="text-slate-400 hover:text-slate-700 text-lg cursor-pointer">✕</button>
         </div>
 
         <div class="p-6 space-y-4 text-xs">

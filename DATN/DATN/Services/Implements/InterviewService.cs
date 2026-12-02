@@ -41,6 +41,7 @@ public class InterviewService : IInterviewService
             var application = await _context.Applications
                 .Include(a => a.Candidate)
                 .Include(a => a.Job)
+                    .ThenInclude(j => j.DepartmentNavigation)
                 .FirstOrDefaultAsync(a => a.ApplicationId == dto.ApplicationId);
 
             if (application == null)
@@ -174,33 +175,42 @@ public class InterviewService : IInterviewService
                     : application.Candidate?.FullName ?? "Ứng viên";
                 var jobTitle = application.Job?.Title ?? "Vị trí tuyển dụng";
 
-                // Tạo HTML template chuyên nghiệp hoặc sử dụng nội dung email tùy chỉnh từ HR
+                // Tạo HTML template chuẩn ATS Industrial (đồng bộ với mẫu Offer Letter)
                 var location = dto.MeetingLink ?? dto.Location ?? "Sẽ cung cấp sau";
-                string emailBody;
+                var departmentName = application.Job?.DepartmentNavigation?.DepartmentName
+                    ?? application.Job?.Department
+                    ?? "Bộ phận Tuyển dụng";
+                var interviewerName = !string.IsNullOrWhiteSpace(interviewer?.FullName)
+                    ? (!string.IsNullOrWhiteSpace(interviewer.Email) && !interviewer.Email.EndsWith("@factory.com", StringComparison.OrdinalIgnoreCase)
+                        ? $"{interviewer.FullName} ({interviewer.Email})"
+                        : interviewer.FullName)
+                    : "Hội đồng phỏng vấn";
+
+                string? customIntro = null;
                 if (!string.IsNullOrWhiteSpace(dto.CustomEmailBody))
                 {
-                    // Nếu HR đã preview và chỉnh sửa, định dạng sang HTML chuẩn
-                    var formattedCustom = dto.CustomEmailBody.Contains("<") && dto.CustomEmailBody.Contains(">")
-                        ? dto.CustomEmailBody
-                        : dto.CustomEmailBody.Replace("\r\n", "<br>").Replace("\n", "<br>");
-                    
-                    emailBody = $@"
-<!DOCTYPE html>
-<html>
-<head><meta charset=""UTF-8""><style>body{{font-family:'Segoe UI',Tahoma,Arial,sans-serif;line-height:1.6;color:#333;}}.box{{max-width:600px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;background:#ffffff;}}</style></head>
-<body><div class=""box"">{formattedCustom}</div></body>
-</html>";
+                    // Trích xuất đoạn mở đầu AI cá nhân hóa (nếu HR có bấm AI Cá nhân hóa trước "Kính gửi")
+                    var idx = dto.CustomEmailBody.IndexOf("Kính gửi", StringComparison.OrdinalIgnoreCase);
+                    if (idx > 0)
+                    {
+                        var introCandidate = dto.CustomEmailBody.Substring(0, idx).Trim();
+                        if (!string.IsNullOrWhiteSpace(introCandidate))
+                        {
+                            customIntro = introCandidate;
+                        }
+                    }
                 }
-                else
-                {
-                    emailBody = GenerateInterviewInvitationHtml(
-                        candidateName,
-                        jobTitle,
-                        dto.ScheduledStart,
-                        location,
-                        dto.MeetingLink != null
-                    );
-                }
+
+                var emailBody = GenerateInterviewInvitationHtml(
+                    candidateName,
+                    jobTitle,
+                    departmentName,
+                    dto.ScheduledStart,
+                    location,
+                    dto.MeetingLink != null,
+                    interviewerName,
+                    customIntro
+                );
 
                 var subject = $"[ATS INDUSTRIAL] Thư mời tham dự phỏng vấn - {candidateName}";
 
@@ -322,13 +332,20 @@ public class InterviewService : IInterviewService
     private string GenerateInterviewInvitationHtml(
         string candidateName, 
         string jobTitle, 
+        string departmentName,
         DateTime scheduledTime, 
         string location, 
-        bool isOnline)
+        bool isOnline,
+        string interviewerName,
+        string? customIntro = null)
     {
         var formattedDate = scheduledTime.ToString("dddd, dd/MM/yyyy", new System.Globalization.CultureInfo("vi-VN"));
         var formattedTime = scheduledTime.ToString("HH:mm");
-        var locationType = isOnline ? "Link tham gia (Online)" : "Địa điểm tiếp đón";
+        var interviewMode = isOnline ? "Online (Phỏng vấn trực tuyến)" : "Offline (Trực tiếp tại Nhà máy / Văn phòng)";
+        var locationLabel = isOnline ? "Link tham gia" : "Địa điểm tiếp đón";
+        var introHtml = !string.IsNullOrWhiteSpace(customIntro)
+            ? $@"<p style=""font-size: 14px; color: #334155; margin: 0 0 14px 0;"">{System.Net.WebUtility.HtmlEncode(customIntro).Replace("\r\n", "<br/>").Replace("\n", "<br/>")}</p>"
+            : $@"<p style=""font-size: 14px; color: #334155; margin: 0 0 16px 0;"">Ban Tuyển dụng (<strong>{System.Net.WebUtility.HtmlEncode(departmentName)}</strong>) trân trọng thông báo hồ sơ ứng tuyển của bạn cho vị trí <strong>{System.Net.WebUtility.HtmlEncode(jobTitle)}</strong> đã được đánh giá phù hợp và lựa chọn vào vòng phỏng vấn tiếp theo với thông tin chi tiết sau:</p>";
 
         return $@"
 <!DOCTYPE html>
@@ -340,11 +357,13 @@ public class InterviewService : IInterviewService
         body {{ font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; line-height: 1.6; color: #1e293b; background-color: #f8fafc; margin: 0; padding: 0; }}
         .wrapper {{ max-width: 600px; margin: 20px auto; background: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 15px rgba(0,0,0,0.05); border: 1px solid #e2e8f0; }}
         .header {{ background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%); color: #ffffff; padding: 32px 24px; text-align: center; }}
-        .header h1 {{ margin: 0; font-size: 22px; font-weight: 700; }}
+        .header h1 {{ margin: 0; font-size: 22px; font-weight: 700; letter-spacing: 0.3px; }}
         .header p {{ margin: 8px 0 0 0; font-size: 14px; opacity: 0.95; }}
         .content {{ padding: 32px 28px; }}
         .greeting {{ font-size: 16px; font-weight: 600; color: #0f172a; margin-bottom: 12px; }}
-        .card {{ background-color: #f8fafc; border-left: 4px solid #2563eb; padding: 18px; margin: 20px 0; border-radius: 6px; border: 1px solid #e2e8f0; border-left-width: 4px; }}
+        .card {{ background-color: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid #2563eb; padding: 18px 20px; margin: 20px 0; border-radius: 8px; }}
+        .card-row {{ margin-bottom: 10px; font-size: 14px; color: #334155; }}
+        .card-row:last-child {{ margin-bottom: 0; }}
         .steps {{ background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 16px 20px; margin: 20px 0; }}
         .steps h4 {{ margin: 0 0 10px 0; font-size: 14px; color: #166534; }}
         .steps ul {{ margin: 0; padding-left: 20px; font-size: 13px; color: #15803d; }}
@@ -356,36 +375,37 @@ public class InterviewService : IInterviewService
     <div class=""wrapper"">
         <div class=""header"">
             <h1>HỆ THỐNG TUYỂN DỤNG ATS INDUSTRIAL</h1>
-            <p>Thư mời tham dự phỏng vấn</p>
+            <p>Thư mời tham dự phỏng vấn chính thức</p>
         </div>
         <div class=""content"">
             <div class=""greeting"">Kính gửi {System.Net.WebUtility.HtmlEncode(candidateName)},</div>
-            <p style=""font-size: 14px; color: #334155; margin: 0 0 16px 0;"">
-                Chúng tôi rất vui mừng thông báo rằng hồ sơ ứng tuyển của bạn cho vị trí <strong>{System.Net.WebUtility.HtmlEncode(jobTitle)}</strong> đã được đánh giá cao. Ban Tuyển dụng trân trọng mời bạn tham gia buổi phỏng vấn với thông tin chi tiết sau:
-            </p>
+            {introHtml}
             
             <div class=""card"">
-                <div style=""margin-bottom: 8px; font-size: 14px;""><strong>👔 Vị trí ứng tuyển:</strong> <span style=""color: #1d4ed8; font-weight: 600;"">{System.Net.WebUtility.HtmlEncode(jobTitle)}</span></div>
-                <div style=""margin-bottom: 8px; font-size: 14px;""><strong>📅 Thời gian:</strong> {formattedDate} lúc {formattedTime}</div>
-                <div style=""margin-bottom: 0; font-size: 14px;""><strong>{(isOnline ? "💻" : "📍")} {locationType}:</strong> {System.Net.WebUtility.HtmlEncode(location)}</div>
+                <div class=""card-row""><strong>👔 Vị trí ứng tuyển:</strong> <span style=""color: #2563eb; font-weight: 600;"">{System.Net.WebUtility.HtmlEncode(jobTitle)}</span></div>
+                <div class=""card-row""><strong>🏢 Bộ phận / Phân xưởng:</strong> {System.Net.WebUtility.HtmlEncode(departmentName)}</div>
+                <div class=""card-row""><strong>📅 Thời gian:</strong> <span style=""color: #1d4ed8; font-weight: 700;"">{formattedDate} lúc {formattedTime}</span></div>
+                <div class=""card-row""><strong>💻 Hình thức:</strong> {System.Net.WebUtility.HtmlEncode(interviewMode)}</div>
+                <div class=""card-row""><strong>{(isOnline ? "🔗" : "📍")} {locationLabel}:</strong> {System.Net.WebUtility.HtmlEncode(location)}</div>
+                <div class=""card-row""><strong>👤 Người phỏng vấn phụ trách:</strong> {System.Net.WebUtility.HtmlEncode(interviewerName)}</div>
             </div>
 
             <div class=""steps"">
-                <h4>Lưu ý quan trọng trước buổi phỏng vấn:</h4>
+                <h4>Lưu ý khi tham gia phỏng vấn:</h4>
                 <ul>
-                    <li>Vui lòng xác nhận tham gia bằng cách phản hồi email này hoặc liên hệ bộ phận Tuyển dụng.</li>
-                    <li>{(isOnline ? "Kiểm tra kết nối internet, micro và camera trước giờ phỏng vấn 10 phút." : "Có mặt đúng giờ và mang theo CCCD / CV bản cứng (nếu có).")}</li>
-                    <li>Nếu cần hỗ trợ đổi lịch phỏng vấn, vui lòng báo trước cho Phòng Nhân sự.</li>
+                    <li>Vui lòng xác nhận tham gia bằng cách phản hồi lại email này trước thời gian phỏng vấn ít nhất 12 giờ.</li>
+                    <li>{(isOnline ? "Chuẩn bị đường truyền mạng ổn định, micro, camera và không gian yên tĩnh." : "Mang theo bản gốc Căn cước công dân (CCCD) và CV bản cứng (nếu có).")}</li>
+                    <li>Đề nghị có mặt trước giờ hẹn 10–15 phút để đảm bảo buổi phỏng vấn diễn ra thuận lợi.</li>
                 </ul>
             </div>
             
             <p style=""font-size: 14px; color: #334155; margin: 16px 0 0 0;"">
-                Chúc bạn có một buổi phỏng vấn thật tự tin và thành công!
+                Nếu cần hỗ trợ hoặc có nhu cầu dời lịch vì lý do bất khả kháng, xin vui lòng phản hồi email này để được sắp xếp lại. Chúc bạn có buổi phỏng vấn thật tự tin và thành công!
             </p>
         </div>
         <div class=""footer"">
             <p style=""margin: 0 0 4px 0;""><strong>Ban Nhân Sự &amp; Tuyển Dụng ATS Industrial</strong></p>
-            <p style=""margin: 0;"">Email này được gửi tự động từ hệ thống tuyển dụng. Vui lòng không trả lời trực tiếp email này.</p>
+            <p style=""margin: 0;"">Email này được gửi tự động từ hệ thống tuyển dụng ATS Industrial. Vui lòng không trả lời trực tiếp nếu không cần xác nhận lịch.</p>
         </div>
     </div>
 </body>

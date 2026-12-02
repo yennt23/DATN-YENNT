@@ -1037,9 +1037,9 @@
   @if (showSyncModal()) {
   <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4" (click)="showSyncModal.set(false)">
     <div class="w-full max-w-lg bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden" (click)="$event.stopPropagation()">
-      <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+      <div class="px-6 py-4 bg-white dark:bg-slate-900 text-slate-900 dark:text-white border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
         <h3 class="text-base font-bold">Đồng Bộ Hồ Sơ Từ Google Sheet</h3>
-        <button type="button" (click)="showSyncModal.set(false)" class="text-white/80 hover:text-white cursor-pointer">✕</button>
+        <button type="button" (click)="showSyncModal.set(false)" class="text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer">✕</button>
       </div>
       <div class="p-6 space-y-4 text-xs">
         <p class="text-slate-600 dark:text-slate-400">
@@ -1065,11 +1065,11 @@
   <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-4" (click)="closeBatchInterviewModal()">
     <div class="w-full max-w-2xl bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden" (click)="$event.stopPropagation()">
       <!-- Modal Header -->
-      <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800">
+      <div class="px-6 py-4 bg-white dark:bg-slate-900 text-slate-900 dark:text-white flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
         <h3 class="text-base font-bold flex items-center gap-2">
           <span>Xếp Ca Phỏng Vấn Tập Trung</span>
         </h3>
-        <button type="button" (click)="closeBatchInterviewModal()" class="text-white/80 hover:text-white text-lg">✕</button>
+        <button type="button" (click)="closeBatchInterviewModal()" class="text-slate-400 hover:text-slate-700 dark:hover:text-white text-lg cursor-pointer">✕</button>
       </div>
 
       <div class="p-6 space-y-5 text-xs">
@@ -1231,9 +1231,9 @@
   @if (showOverrideModal() && overrideModalApp(); as ovApp) {
   <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4" (click)="showOverrideModal.set(false)">
     <div class="w-full max-w-lg bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden" (click)="$event.stopPropagation()">
-      <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+      <div class="px-6 py-4 bg-white dark:bg-slate-900 text-slate-900 dark:text-white border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
         <h3 class="text-base font-bold">Ghi Đè Kết Quả AI (Human Override)</h3>
-        <button type="button" (click)="showOverrideModal.set(false)" class="text-white/80 hover:text-white cursor-pointer">✕</button>
+        <button type="button" (click)="showOverrideModal.set(false)" class="text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer">✕</button>
       </div>
       <div class="p-6 space-y-4 text-xs">
         <div class="p-3 rounded-xl bg-slate-100 dark:bg-slate-800 font-medium">
@@ -1265,9 +1265,9 @@
   @if (showTransferModal() && transferModalApp(); as trApp) {
   <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4" (click)="showTransferModal.set(false)">
     <div class="w-full max-w-lg bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden" (click)="$event.stopPropagation()">
-      <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+      <div class="px-6 py-4 bg-white dark:bg-slate-900 text-slate-900 dark:text-white border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
         <h3 class="text-base font-bold">Điều Chuyển Phân Xưởng — {{ trApp.candidateName }}</h3>
-        <button type="button" (click)="showTransferModal.set(false)" class="text-white/80 hover:text-white cursor-pointer">✕</button>
+        <button type="button" (click)="showTransferModal.set(false)" class="text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer">✕</button>
       </div>
       <div class="p-6 space-y-4 text-xs">
         <div>
@@ -1297,15 +1297,15 @@
   @if (showOfferModal() && offerModalApp(); as ofApp) {
   <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4" (click)="showOfferModal.set(false)">
     <div class="w-full max-w-lg bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden" (click)="$event.stopPropagation()">
-      <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+      <div class="px-6 py-4 bg-white dark:bg-slate-900 text-slate-900 dark:text-white border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
         <div class="flex items-center gap-2.5">
-          <span class="w-8 h-8 rounded-lg bg-amber-500 text-white flex items-center justify-center text-sm font-bold">📧</span>
+          <span class="w-8 h-8 rounded-lg bg-amber-100 text-amber-600 dark:bg-amber-500/20 dark:text-amber-400 flex items-center justify-center text-sm font-bold">📧</span>
           <div>
             <h3 class="text-sm sm:text-base font-bold">Gửi Thư Mời Nhận Việc (Offer Letter)</h3>
-            <p class="text-[11px] text-slate-300">Ứng viên: {{ ofApp.candidateName }} — {{ ofApp.jobTitle }}</p>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400">Ứng viên: {{ ofApp.candidateName }} — {{ ofApp.jobTitle }}</p>
           </div>
         </div>
-        <button type="button" (click)="showOfferModal.set(false)" class="text-white/80 hover:text-white cursor-pointer">✕</button>
+        <button type="button" (click)="showOfferModal.set(false)" class="text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer">✕</button>
       </div>
       <div class="p-6 space-y-4 text-xs">
         <div class="p-3.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-1">
@@ -1372,23 +1372,23 @@
   <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4" (click)="closeInterviewModal()">
     <div class="w-full max-w-3xl bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden max-h-[92vh] flex flex-col" (click)="$event.stopPropagation()">
       <!-- Header -->
-      <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800 shrink-0">
+      <div class="px-6 py-4 bg-white dark:bg-slate-900 text-slate-900 dark:text-white flex items-center justify-between border-b border-slate-200 dark:border-slate-800 shrink-0">
         <div class="flex items-center gap-2.5">
-          <div class="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center text-sm font-bold shadow-xs">
+          <div class="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-400 flex items-center justify-center text-sm font-bold">
             📅
           </div>
           <div>
-            <h3 class="text-sm font-bold flex items-center gap-2">
+            <h3 class="text-sm font-bold flex items-center gap-2 flex-wrap">
               <span>Lên Lịch Phỏng Vấn &amp; Gửi Thư Mời</span>
-              <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold"
-                [class]="app.applicationSource === 'GOOGLE_FORM_QR' ? 'bg-amber-500/20 text-amber-300 border border-amber-400/30' : (app.applicationSource === 'WALK_IN' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30' : 'bg-indigo-500/20 text-indigo-300 border border-indigo-400/30')">
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold border"
+                [class]="app.applicationSource === 'GOOGLE_FORM_QR' ? 'bg-amber-50 text-amber-700 border-amber-200' : (app.applicationSource === 'WALK_IN' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-indigo-50 text-indigo-700 border-indigo-200')">
                 {{ app.applicationSource === 'GOOGLE_FORM_QR' ? 'Ứng tuyển QR Form' : (app.applicationSource === 'WALK_IN' ? 'Tiếp nhận trực tiếp' : 'Ứng tuyển Website / CV') }}
                 @if (app.departmentName) {
                   <span>&bull; {{ app.departmentName }}</span>
                 }
               </span>
             </h3>
-            <p class="text-[11px] text-slate-400 mt-0.5">
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
               Hệ thống tự động kiểm tra ngày làm việc, loại trừ ngày nghỉ lễ &amp; ngày cuối tuần, giới hạn giờ hành chính.
             </p>
           </div>

@@ -88,7 +88,7 @@ export class Login implements AfterViewInit {
 
     try {
       google.accounts.id.initialize({
-        client_id: '731740261588-jno35lom7hluee8n0oh9u5tqn7i437kb.apps.googleusercontent.com',
+        client_id: '51815334218-5tls3ghj0k9t6au7tsiafplk53qm12aq.apps.googleusercontent.com',
         callback: (response: any) => this.handleGoogleCallback(response)
       });
 
