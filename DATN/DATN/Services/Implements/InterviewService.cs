@@ -202,7 +202,7 @@ public class InterviewService : IInterviewService
                     );
                 }
 
-                var subject = $"Thư mời phỏng vấn - {candidateName} - V9 TECH";
+                var subject = $"[ATS INDUSTRIAL] Thư mời tham dự phỏng vấn - {candidateName}";
 
                 // Danh sách CC: Interviewer và HR
                 var ccEmails = new List<string>();
@@ -326,62 +326,66 @@ public class InterviewService : IInterviewService
         string location, 
         bool isOnline)
     {
-        var formattedDate = scheduledTime.ToString("dddd, dd MMMM yyyy", new System.Globalization.CultureInfo("vi-VN"));
+        var formattedDate = scheduledTime.ToString("dddd, dd/MM/yyyy", new System.Globalization.CultureInfo("vi-VN"));
         var formattedTime = scheduledTime.ToString("HH:mm");
-        var locationType = isOnline ? "Link Meeting" : "Địa điểm";
+        var locationType = isOnline ? "Link tham gia (Online)" : "Địa điểm tiếp đón";
 
         return $@"
 <!DOCTYPE html>
 <html>
 <head>
     <meta charset=""UTF-8"">
+    <meta name=""viewport"" content=""width=device-width, initial-scale=1.0"">
     <style>
-        body {{ font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; line-height: 1.6; color: #333; }}
-        .container {{ max-width: 600px; margin: 0 auto; padding: 20px; background-color: #f9f9f9; }}
-        .header {{ background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px; text-align: center; border-radius: 10px 10px 0 0; }}
-        .content {{ background-color: white; padding: 30px; border-radius: 0 0 10px 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }}
-        .info-box {{ background-color: #f0f4ff; border-left: 4px solid #667eea; padding: 15px; margin: 20px 0; border-radius: 4px; }}
-        .button {{ display: inline-block; padding: 12px 30px; background-color: #667eea; color: white; text-decoration: none; border-radius: 5px; margin-top: 20px; }}
-        .footer {{ text-align: center; margin-top: 30px; color: #888; font-size: 12px; }}
-        h1 {{ margin: 0; font-size: 28px; }}
-        h2 {{ color: #667eea; margin-top: 0; }}
+        body {{ font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; line-height: 1.6; color: #1e293b; background-color: #f8fafc; margin: 0; padding: 0; }}
+        .wrapper {{ max-width: 600px; margin: 20px auto; background: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 15px rgba(0,0,0,0.05); border: 1px solid #e2e8f0; }}
+        .header {{ background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%); color: #ffffff; padding: 32px 24px; text-align: center; }}
+        .header h1 {{ margin: 0; font-size: 22px; font-weight: 700; }}
+        .header p {{ margin: 8px 0 0 0; font-size: 14px; opacity: 0.95; }}
+        .content {{ padding: 32px 28px; }}
+        .greeting {{ font-size: 16px; font-weight: 600; color: #0f172a; margin-bottom: 12px; }}
+        .card {{ background-color: #f8fafc; border-left: 4px solid #2563eb; padding: 18px; margin: 20px 0; border-radius: 6px; border: 1px solid #e2e8f0; border-left-width: 4px; }}
+        .steps {{ background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 16px 20px; margin: 20px 0; }}
+        .steps h4 {{ margin: 0 0 10px 0; font-size: 14px; color: #166534; }}
+        .steps ul {{ margin: 0; padding-left: 20px; font-size: 13px; color: #15803d; }}
+        .steps li {{ margin-bottom: 6px; }}
+        .footer {{ background-color: #f8fafc; padding: 20px 24px; text-align: center; border-top: 1px solid #e2e8f0; font-size: 12px; color: #94a3b8; }}
     </style>
 </head>
 <body>
-    <div class=""container"">
+    <div class=""wrapper"">
         <div class=""header"">
-            <h1>🎯 V9 TECH</h1>
-            <p style=""margin: 10px 0 0 0; font-size: 16px;"">Thư mời phỏng vấn</p>
+            <h1>HỆ THỐNG TUYỂN DỤNG ATS INDUSTRIAL</h1>
+            <p>Thư mời tham dự phỏng vấn</p>
         </div>
         <div class=""content"">
-            <h2>Kính gửi {candidateName},</h2>
-            <p>Chúng tôi rất vui mừng thông báo rằng hồ sơ của bạn đã được đánh giá cao cho vị trí <strong>{jobTitle}</strong> tại <strong>V9 TECH</strong>.</p>
-            <p>Chúng tôi muốn mời bạn tham gia buổi phỏng vấn với các thông tin sau:</p>
+            <div class=""greeting"">Kính gửi {System.Net.WebUtility.HtmlEncode(candidateName)},</div>
+            <p style=""font-size: 14px; color: #334155; margin: 0 0 16px 0;"">
+                Chúng tôi rất vui mừng thông báo rằng hồ sơ ứng tuyển của bạn cho vị trí <strong>{System.Net.WebUtility.HtmlEncode(jobTitle)}</strong> đã được đánh giá cao. Ban Tuyển dụng trân trọng mời bạn tham gia buổi phỏng vấn với thông tin chi tiết sau:
+            </p>
             
-            <div class=""info-box"">
-                <p style=""margin: 5px 0;""><strong>📅 Thời gian:</strong> {formattedDate} lúc {formattedTime}</p>
-                <p style=""margin: 5px 0;""><strong>{(isOnline ? "💻" : "📍")} {locationType}:</strong> {location}</p>
-                <p style=""margin: 5px 0;""><strong>👔 Vị trí ứng tuyển:</strong> {jobTitle}</p>
+            <div class=""card"">
+                <div style=""margin-bottom: 8px; font-size: 14px;""><strong>👔 Vị trí ứng tuyển:</strong> <span style=""color: #1d4ed8; font-weight: 600;"">{System.Net.WebUtility.HtmlEncode(jobTitle)}</span></div>
+                <div style=""margin-bottom: 8px; font-size: 14px;""><strong>📅 Thời gian:</strong> {formattedDate} lúc {formattedTime}</div>
+                <div style=""margin-bottom: 0; font-size: 14px;""><strong>{(isOnline ? "💻" : "📍")} {locationType}:</strong> {System.Net.WebUtility.HtmlEncode(location)}</div>
             </div>
 
-            <p><strong>Lưu ý quan trọng:</strong></p>
-            <ul>
-                <li>Vui lòng xác nhận tham gia bằng cách trả lời email này</li>
-                <li>{(isOnline ? "Vui lòng kiểm tra kết nối internet và thiết bị trước buổi phỏng vấn" : "Vui lòng đến đúng giờ và mang theo CV bản cứng")}</li>
-                <li>Chuẩn bị các câu hỏi bạn muốn tìm hiểu về công ty và vị trí ứng tuyển</li>
-            </ul>
-
-            <p>Nếu bạn có bất kỳ thắc mắc nào hoặc cần thay đổi lịch phỏng vấn, vui lòng liên hệ với chúng tôi ngay.</p>
-            
-            <p style=""margin-top: 30px;"">Chúng tôi rất mong được gặp bạn!</p>
-            
-            <div class=""footer"">
-                <p>Trân trọng,<br><strong>V9 TECH Recruitment Team</strong></p>
-                <p style=""margin-top: 15px; font-size: 11px; color: #999;"">
-                    Email này được gửi tự động từ hệ thống tuyển dụng V9 TECH.<br>
-                    Vui lòng không trả lời trực tiếp email tự động này.
-                </p>
+            <div class=""steps"">
+                <h4>Lưu ý quan trọng trước buổi phỏng vấn:</h4>
+                <ul>
+                    <li>Vui lòng xác nhận tham gia bằng cách phản hồi email này hoặc liên hệ bộ phận Tuyển dụng.</li>
+                    <li>{(isOnline ? "Kiểm tra kết nối internet, micro và camera trước giờ phỏng vấn 10 phút." : "Có mặt đúng giờ và mang theo CCCD / CV bản cứng (nếu có).")}</li>
+                    <li>Nếu cần hỗ trợ đổi lịch phỏng vấn, vui lòng báo trước cho Phòng Nhân sự.</li>
+                </ul>
             </div>
+            
+            <p style=""font-size: 14px; color: #334155; margin: 16px 0 0 0;"">
+                Chúc bạn có một buổi phỏng vấn thật tự tin và thành công!
+            </p>
+        </div>
+        <div class=""footer"">
+            <p style=""margin: 0 0 4px 0;""><strong>Ban Nhân Sự &amp; Tuyển Dụng ATS Industrial</strong></p>
+            <p style=""margin: 0;"">Email này được gửi tự động từ hệ thống tuyển dụng. Vui lòng không trả lời trực tiếp email này.</p>
         </div>
     </div>
 </body>
@@ -408,80 +412,84 @@ public class InterviewService : IInterviewService
             : application.Candidate?.FullName ?? "Ứng viên";
 
         var jobTitle = application.Job?.Title ?? "Vị trí ứng tuyển";
-        var salaryFormatted = dto.OfferedSalary.HasValue && dto.OfferedSalary.Value > 0
-            ? $"{dto.OfferedSalary.Value:N0} VNĐ/tháng"
-            : "Thỏa thuận theo chính sách công ty";
+        var departmentName = application.Job?.DepartmentNavigation?.DepartmentName ?? application.Job?.Department ?? "Nhà máy / Phòng ban";
+        var salaryValue = dto.OfferedSalary ?? application.OfferedSalary;
+        var salaryFormatted = salaryValue.HasValue && salaryValue.Value > 0
+            ? $"{salaryValue.Value:N0} VNĐ / tháng"
+            : "Theo thỏa thuận đã trao đổi";
         var startDateFormatted = dto.ExpectedStartDate.HasValue
             ? dto.ExpectedStartDate.Value.ToString("dd/MM/yyyy")
-            : "Sẽ thống nhất khi tiếp nhận";
-        var benefitsNote = !string.IsNullOrWhiteSpace(dto.OfferNote)
-            ? dto.OfferNote.Replace("\r\n", "<br>").Replace("\n", "<br>")
-            : "Hưởng đầy đủ chế độ BHXH, BHYT, phụ cấp ăn ca, chuyên cần và thưởng theo quy định nhà máy.";
+            : "Sẽ thông báo chi tiết khi tiếp nhận";
+        var expiryDateFormatted = (application.OfferExpiresAt ?? DateTime.UtcNow.AddDays(3)).AddHours(7).ToString("dd/MM/yyyy");
+        var rawNote = !string.IsNullOrWhiteSpace(dto.OfferNote)
+            ? dto.OfferNote.Trim()
+            : (!string.IsNullOrWhiteSpace(application.OfferResponseNote) ? application.OfferResponseNote.Trim() : "Theo chế độ đãi ngộ đã thống nhất.");
+        var benefitsNote = System.Net.WebUtility.HtmlEncode(rawNote).Replace("\r\n", "<br/>").Replace("\n", "<br/>");
 
-        var subject = $"[V9 TECH] THƯ MỜI NHẬN VIỆC (OFFER LETTER) - VỊ TRÍ {jobTitle.ToUpper()} - {candidateName.ToUpper()}";
+        var subject = $"[ATS INDUSTRIAL] Thư mời nhận việc (Offer Letter) - Vị trí {jobTitle}";
 
         var htmlBody = $@"
 <!DOCTYPE html>
 <html>
 <head>
     <meta charset=""UTF-8"">
+    <meta name=""viewport"" content=""width=device-width, initial-scale=1.0"">
     <style>
-        body {{ font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; line-height: 1.6; color: #1e293b; background-color: #f8fafc; margin: 0; padding: 20px; }}
-        .box {{ max-width: 650px; margin: 0 auto; background: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 20px rgba(0,0,0,0.08); border: 1px solid #e2e8f0; }}
-        .header {{ background: linear-gradient(135deg, #059669 0%, #10b981 100%); color: white; padding: 32px 24px; text-align: center; }}
-        .header h1 {{ margin: 0 0 8px 0; font-size: 22px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }}
-        .header p {{ margin: 0; font-size: 14px; opacity: 0.95; }}
+        body {{ font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; line-height: 1.6; color: #1e293b; background-color: #f8fafc; margin: 0; padding: 0; }}
+        .wrapper {{ max-width: 600px; margin: 20px auto; background: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 15px rgba(0,0,0,0.05); border: 1px solid #e2e8f0; }}
+        .header {{ background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%); color: #ffffff; padding: 32px 24px; text-align: center; }}
+        .header h1 {{ margin: 0; font-size: 22px; font-weight: 700; }}
+        .header p {{ margin: 8px 0 0 0; font-size: 14px; opacity: 0.95; }}
         .content {{ padding: 32px 28px; }}
-        .greeting {{ font-size: 16px; font-weight: 600; margin-bottom: 16px; color: #0f172a; }}
-        .card {{ background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 12px; padding: 20px; margin: 24px 0; }}
-        .card-row {{ padding: 10px 0; border-bottom: 1px dashed #dcfce7; font-size: 14px; }}
-        .card-row:last-child {{ border-bottom: none; }}
-        .card-label {{ color: #166534; font-weight: 600; display: inline-block; width: 190px; }}
-        .card-value {{ color: #0f172a; font-weight: 700; }}
-        .highlight {{ color: #059669; font-size: 18px; }}
-        .note-box {{ background: #eff6ff; border-left: 4px solid #3b82f6; padding: 14px 16px; margin: 20px 0; font-size: 13.5px; border-radius: 0 8px 8px 0; }}
-        .footer {{ text-align: center; padding: 24px; font-size: 12px; color: #64748b; background: #f8fafc; border-top: 1px solid #e2e8f0; }}
+        .greeting {{ font-size: 16px; font-weight: 600; color: #0f172a; margin-bottom: 12px; }}
+        .card {{ background-color: #f8fafc; border-left: 4px solid #2563eb; padding: 18px; margin: 20px 0; border-radius: 6px; border: 1px solid #e2e8f0; border-left-width: 4px; }}
+        .salary-highlight {{ color: #1d4ed8; font-weight: 700; font-size: 15px; }}
+        .steps {{ background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 16px 20px; margin: 20px 0; }}
+        .steps h4 {{ margin: 0 0 10px 0; font-size: 14px; color: #166534; }}
+        .steps ul {{ margin: 0; padding-left: 20px; font-size: 13px; color: #15803d; }}
+        .steps li {{ margin-bottom: 6px; }}
+        .footer {{ background-color: #f8fafc; padding: 20px 24px; text-align: center; border-top: 1px solid #e2e8f0; font-size: 12px; color: #94a3b8; }}
     </style>
 </head>
 <body>
-    <div class=""box"">
+    <div class=""wrapper"">
         <div class=""header"">
-            <h1>THƯ MỜI NHẬN VIỆC (JOB OFFER)</h1>
-            <p>Tập Đoàn Công Nghệ & Sản Xuất V9 TECH</p>
+            <h1>HỆ THỐNG TUYỂN DỤNG ATS INDUSTRIAL</h1>
+            <p>Thư mời nhận việc chính thức (Offer Letter)</p>
         </div>
         <div class=""content"">
-            <div class=""greeting"">Kính gửi: {candidateName},</div>
-            <p>Hội đồng tuyển dụng <strong>V9 TECH</strong> trân trọng chúc mừng bạn đã xuất sắc vượt qua các vòng đánh giá phỏng vấn. Chúng tôi rất ấn tượng với năng lực, tác phong của bạn và hân hạnh gửi tới bạn Thư mời nhận việc cho vị trí sau:</p>
+            <div class=""greeting"">Kính gửi {System.Net.WebUtility.HtmlEncode(candidateName)},</div>
+            <p style=""font-size: 14px; color: #334155; margin: 0 0 16px 0;"">
+                Chúc mừng bạn đã xuất sắc vượt qua vòng phỏng vấn! Ban Tuyển dụng Nhân sự trân trọng gửi tới bạn <strong>Thư mời nhận việc (Offer Letter)</strong> với các thông tin chi tiết như sau:
+            </p>
             
             <div class=""card"">
-                <div class=""card-row"">
-                    <span class=""card-label"">Vị trí tiếp nhận:</span>
-                    <span class=""card-value"">{jobTitle}</span>
-                </div>
-                <div class=""card-row"">
-                    <span class=""card-label"">Mức lương thỏa thuận (Deal):</span>
-                    <span class=""card-value highlight"">{salaryFormatted}</span>
-                </div>
-                <div class=""card-row"">
-                    <span class=""card-label"">Ngày bắt đầu làm việc:</span>
-                    <span class=""card-value"">{startDateFormatted}</span>
-                </div>
-                <div class=""card-row"">
-                    <span class=""card-label"">Chế độ &amp; Đãi ngộ:</span>
-                    <span class=""card-value"" style=""font-weight: normal;"">{benefitsNote}</span>
+                <div style=""margin-bottom: 8px; font-size: 14px;""><strong>👔 Vị trí tiếp nhận:</strong> <span style=""color: #1d4ed8; font-weight: 600;"">{System.Net.WebUtility.HtmlEncode(jobTitle)}</span></div>
+                <div style=""margin-bottom: 8px; font-size: 14px;""><strong>🏢 Đơn vị / Phòng ban:</strong> {System.Net.WebUtility.HtmlEncode(departmentName)}</div>
+                <div style=""margin-bottom: 8px; font-size: 14px;""><strong>💰 Mức lương thỏa thuận:</strong> <span class=""salary-highlight"">{salaryFormatted}</span></div>
+                <div style=""margin-bottom: 8px; font-size: 14px;""><strong>📅 Ngày dự kiến nhận việc:</strong> {startDateFormatted}</div>
+                <div style=""margin-bottom: 8px; font-size: 14px;""><strong>⏳ Hạn xác nhận Offer:</strong> {expiryDateFormatted} (trong vòng 72 giờ)</div>
+                <div style=""margin-top: 10px; font-size: 14px;""><strong>🎁 Chế độ đãi ngộ &amp; Nội dung chi tiết:</strong><br/>
+                    <div style=""margin-top: 6px; color: #334155;"">{benefitsNote}</div>
                 </div>
             </div>
 
-            <div class=""note-box"">
-                <strong>📌 Hướng dẫn xác nhận:</strong><br>
-                Vui lòng trả lời email này hoặc liên hệ Bộ phận Tuyển dụng Nhân sự V9 TECH trong vòng <strong>72 giờ</strong> kể từ khi nhận thư để xác nhận đồng ý nhận việc và hoàn thiện thủ tục Onboarding.
+            <div class=""steps"">
+                <h4>Hướng dẫn xác nhận &amp; Tiếp nhận (Onboarding):</h4>
+                <ul>
+                    <li>Đăng nhập vào cổng ứng viên mục <strong>Hồ sơ của tôi</strong> để bấm <strong>Đồng ý</strong> hoặc phản hồi lại email này trong vòng <strong>72 giờ</strong>.</li>
+                    <li>Chuẩn bị sẵn bản gốc/photo CCCD gắn chip, giấy khám sức khỏe và thông tin tài khoản ngân hàng để hoàn tất thủ tục cấp mã nhân viên.</li>
+                    <li>Nếu có thắc mắc về chế độ đãi ngộ hoặc lịch nhận việc, vui lòng liên hệ trực tiếp Phòng Nhân sự để được hỗ trợ.</li>
+                </ul>
             </div>
 
-            <p style=""margin-top: 24px;"">Chúng tôi rất mong đợi sự gia nhập và đồng hành của bạn cùng sự phát triển của V9 TECH!</p>
-            <p style=""margin-top: 16px;"">Trân trọng,<br><strong>Phòng Tuyển Dụng & Phát Triển Nhân Tài V9 TECH</strong></p>
+            <p style=""font-size: 14px; color: #334155; margin: 16px 0 0 0;"">
+                Chúng tôi rất mong được chào đón và đồng hành cùng bạn!
+            </p>
         </div>
         <div class=""footer"">
-            <p>Email này được gửi tự động từ Hệ thống Quản lý Tuyển dụng Thông minh V9 TECH ATS.</p>
+            <p style=""margin: 0 0 4px 0;""><strong>Ban Nhân Sự &amp; Tuyển Dụng ATS Industrial</strong></p>
+            <p style=""margin: 0;"">Email này được gửi tự động từ hệ thống tuyển dụng. Vui lòng không trả lời trực tiếp email này.</p>
         </div>
     </div>
 </body>
@@ -517,6 +525,7 @@ public class InterviewService : IInterviewService
             var interview = await _context.Interviews
                 .Include(i => i.Application)
                     .ThenInclude(a => a.Job)
+                        .ThenInclude(j => j.DepartmentNavigation)
                 .Include(i => i.Application)
                     .ThenInclude(a => a.Candidate)
                 .FirstOrDefaultAsync(i => i.InterviewId == dto.InterviewId);
@@ -585,20 +594,60 @@ public class InterviewService : IInterviewService
 
                     if (dto.Result == "Passed")
                     {
+                        if (dto.SendOfferEmail)
+                        {
+                            if (!dto.OfferedSalary.HasValue || dto.OfferedSalary.Value < 1000000)
+                                throw new ArgumentException("Mức lương thỏa thuận phải từ 1.000.000 VNĐ/tháng trở lên khi gửi Offer.");
+                            if (!dto.ExpectedStartDate.HasValue || dto.ExpectedStartDate.Value.Date <= DateTime.UtcNow.Date)
+                                throw new ArgumentException("Ngày dự kiến nhận việc phải từ ngày mai trở đi.");
+                            if (string.IsNullOrWhiteSpace(dto.OfferNote))
+                                throw new ArgumentException("Vui lòng nhập chế độ đãi ngộ & thỏa thuận phụ cấp trước khi gửi Offer.");
+                        }
+
                         if (dto.OfferedSalary.HasValue && dto.OfferedSalary.Value > 0)
                         {
                             application.OfferedSalary = dto.OfferedSalary.Value;
                         }
-                        application.OfferStatus = "Offer_Sent";
+                        application.OfferStatus = dto.SendOfferEmail ? "Offer_Sent" : "Offer_Pending";
                         application.OfferExpiresAt = DateTime.UtcNow.AddDays(3);
                         if (!string.IsNullOrWhiteSpace(dto.OfferNote))
                         {
-                            application.OfferResponseNote = dto.OfferNote;
+                            application.OfferResponseNote = dto.OfferNote.Trim();
                         }
 
-                        // Gửi email xác nhận trúng tuyển & Deal lương
                         if (dto.SendOfferEmail)
                         {
+                            var candEmail = !string.IsNullOrWhiteSpace(application.ContactEmail)
+                                ? application.ContactEmail.Trim()
+                                : (application.Candidate?.Email ?? string.Empty);
+                            var candName = !string.IsNullOrWhiteSpace(application.ContactName)
+                                ? application.ContactName.Trim()
+                                : (application.Candidate?.FullName ?? "Ứng viên");
+                            var startDateStr = (dto.ExpectedStartDate ?? DateTime.UtcNow.AddDays(7)).ToString("yyyy-MM-dd");
+                            var expiryDateStr = (application.OfferExpiresAt ?? DateTime.UtcNow.AddDays(3)).ToString("yyyy-MM-dd");
+
+                            var snapshotJson = System.Text.Json.JsonSerializer.Serialize(new
+                            {
+                                CandidateName = candName,
+                                CandidateEmail = candEmail,
+                                Position = application.Job?.Title ?? "Vị trí ứng tuyển",
+                                Salary = dto.OfferedSalary ?? 0,
+                                StartDate = startDateStr,
+                                ExpiryDate = expiryDateStr,
+                                ContractType = application.Job?.RecruitmentTrack == "MASS_LABOR" ? "OFFICIAL_1Y" : "PROBATION",
+                                CcInterviewer = false,
+                                AdditionalCcEmails = ""
+                            });
+
+                            _context.ApplicationNotes.Add(new ApplicationNote
+                            {
+                                NoteId = Guid.NewGuid(),
+                                ApplicationId = application.ApplicationId,
+                                Note = "[OFFER_SNAPSHOT]" + snapshotJson,
+                                CreatedBy = dto.SubmittedById,
+                                CreatedAt = DateTime.UtcNow
+                            });
+
                             try
                             {
                                 SendOfferLetterEmail(application, dto);

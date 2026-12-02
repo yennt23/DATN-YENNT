@@ -1655,7 +1655,7 @@ public class ApplicationController : ControllerBase
         Guid.TryParse(actorClaim, out Guid actorId);
 
         var (success, message) = await _workflowGuard.SendOfferAsync(
-            id, request.OfferedSalary, request.Note, actorId != Guid.Empty ? actorId : null);
+            id, request.OfferedSalary, request.Note, actorId != Guid.Empty ? actorId : null, request.ExpectedStartDate);
 
         if (!success)
             return BadRequest(new { success = false, message });
@@ -1736,6 +1736,7 @@ public class SendOfferRequestDto
 {
     public decimal OfferedSalary { get; set; }
     public string? Note { get; set; }
+    public DateTime? ExpectedStartDate { get; set; }
 }
 
 public class RespondOfferRequestDto

@@ -131,7 +131,7 @@ public interface IApplicationWorkflowGuardService
     Task<MarkNoShowResult> MarkNoShowAsync(Guid applicationId, string? reason, Guid? actorUserId);
     Task<(bool Success, string Message, string? NewStatus)> PromoteWaitlistedCandidateAsync(Guid waitlistApplicationId, Guid? actorUserId);
     Task<(bool Success, string Message)> OverrideAiAsync(Guid applicationId, bool overrideToPassed, string overrideReason, string? targetStatus, Guid? actorUserId);
-    Task<(bool Success, string Message)> SendOfferAsync(Guid applicationId, decimal offeredSalary, string? note, Guid? actorUserId);
+    Task<(bool Success, string Message)> SendOfferAsync(Guid applicationId, decimal offeredSalary, string? note, Guid? actorUserId, DateTime? expectedStartDate = null);
     Task<(bool Success, string Message)> RespondOfferAsync(Guid applicationId, bool accepted, string? responseNote);
     Task<(bool Success, string Message)> TransferJobAsync(Guid applicationId, Guid targetJobId, string transferReason, Guid? actorUserId);
 }
@@ -997,7 +997,8 @@ public class ApplicationWorkflowGuardService : IApplicationWorkflowGuardService
         Guid applicationId,
         decimal offeredSalary,
         string? note,
-        Guid? actorUserId)
+        Guid? actorUserId,
+        DateTime? expectedStartDate = null)
     {
         var application = await _context.Applications
             .Include(a => a.Candidate)
@@ -1008,13 +1009,20 @@ public class ApplicationWorkflowGuardService : IApplicationWorkflowGuardService
         if (application == null)
             return (false, "Không tìm thấy hồ sơ ứng viên.");
 
-        if (offeredSalary <= 0)
-            return (false, "Mức lương đề xuất (OfferedSalary) phải lớn hơn 0.");
+        if (offeredSalary < 1000000)
+            return (false, "Mức lương đề xuất (OfferedSalary) phải từ 1.000.000 VNĐ/tháng trở lên.");
+
+        if (string.IsNullOrWhiteSpace(note))
+            return (false, "Vui lòng nhập nội dung chi tiết Offer & Chế độ đãi ngộ.");
+
+        var trimmedNote = note.Trim();
+        var startDateVal = expectedStartDate ?? DateTime.UtcNow.AddDays(7);
+        var expiryDateVal = DateTime.UtcNow.AddDays(3);
 
         application.OfferStatus = "Offer_Sent";
         application.OfferedSalary = offeredSalary;
-        application.OfferResponseNote = note?.Trim();
-        application.OfferExpiresAt = DateTime.UtcNow.AddDays(3);
+        application.OfferResponseNote = trimmedNote;
+        application.OfferExpiresAt = expiryDateVal;
         application.Status = "Offer_Sent";
         application.LastStageChangedAt = DateTime.UtcNow;
 
@@ -1029,8 +1037,8 @@ public class ApplicationWorkflowGuardService : IApplicationWorkflowGuardService
             CandidateEmail = candidateEmail,
             Position = jobTitle,
             Salary = offeredSalary,
-            StartDate = DateTime.UtcNow.AddDays(7).ToString("yyyy-MM-dd"),
-            ExpiryDate = DateTime.UtcNow.AddDays(3).ToString("yyyy-MM-dd"),
+            StartDate = startDateVal.ToString("yyyy-MM-dd"),
+            ExpiryDate = expiryDateVal.ToString("yyyy-MM-dd"),
             ContractType = application.Job?.RecruitmentTrack == "MASS_LABOR" ? "OFFICIAL_1Y" : "PROBATION",
             CcInterviewer = false,
             AdditionalCcEmails = ""
@@ -1049,7 +1057,7 @@ public class ApplicationWorkflowGuardService : IApplicationWorkflowGuardService
         {
             NoteId = Guid.NewGuid(),
             ApplicationId = application.ApplicationId,
-            Note = $"[📩 Gửi Offer Letter] Mức lương thỏa thuận: {offeredSalary:N0} VNĐ. Ghi chú: {note}",
+            Note = $"[📩 Gửi Offer Letter] Mức lương thỏa thuận: {offeredSalary:N0} VNĐ. Ngày nhận việc: {startDateVal:dd/MM/yyyy}. Chế độ & Ghi chú: {trimmedNote}",
             CreatedBy = actorUserId,
             CreatedAt = DateTime.UtcNow
         });
@@ -1061,27 +1069,77 @@ public class ApplicationWorkflowGuardService : IApplicationWorkflowGuardService
         {
             try
             {
-                var subject = $"[THƯ MỜI NHẬN VIỆC / OFFER LETTER] Chúc mừng {candidateName} trúng tuyển vị trí {jobTitle}";
+                var subject = $"[ATS INDUSTRIAL] Thư mời nhận việc (Offer Letter) - Vị trí {jobTitle}";
+                var encodedBenefits = System.Net.WebUtility.HtmlEncode(trimmedNote).Replace("\r\n", "<br/>").Replace("\n", "<br/>");
+                var startDateFormatted = startDateVal.ToString("dd/MM/yyyy");
+                var expiryDateFormatted = expiryDateVal.AddHours(7).ToString("dd/MM/yyyy");
+
                 var htmlBody = $@"
-<div style=""font-family: 'Segoe UI', Arial, sans-serif; max-width: 640px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;"">
-  <div style=""background: linear-gradient(135deg, #0f172a, #1e3a8a); color: #ffffff; padding: 24px;"">
-    <h2 style=""margin: 0; font-size: 20px;"">🎉 THƯ MỜI NHẬN VIỆC (OFFER LETTER)</h2>
-    <p style=""margin: 6px 0 0; font-size: 13px; opacity: 0.9;"">Phòng Nhân sự &amp; Tuyển dụng trân trọng thông báo kết quả trúng tuyển</p>
-  </div>
-  <div style=""padding: 24px; color: #1e293b; font-size: 14px; line-height: 1.6;"">
-    <p>Chào <strong>{candidateName}</strong>,</p>
-    <p>Chúc mừng bạn đã vượt qua kỳ phỏng vấn và chính thức trúng tuyển vào vị trí <strong>{jobTitle}</strong> thuộc <strong>{departmentName}</strong>.</p>
-    <div style=""background: #f8fafc; border-left: 4px solid #f59e0b; padding: 16px; border-radius: 8px; margin: 16px 0;"">
-      <p style=""margin: 0 0 8px;""><strong>📌 THÔNG TIN CHẾ ĐỘ &amp; ĐỀ NGHỊ TIẾP NHẬN:</strong></p>
-      <p style=""margin: 4px 0;"">• <strong>Vị trí tiếp nhận:</strong> {jobTitle}</p>
-      <p style=""margin: 4px 0;"">• <strong>Bộ phận / Phân xưởng:</strong> {departmentName}</p>
-      <p style=""margin: 4px 0;"">• <strong>Mức lương thỏa thuận:</strong> <span style=""color: #d97706; font-weight: bold;"">{offeredSalary:N0} VNĐ / tháng</span></p>
-      <p style=""margin: 8px 0 0; white-space: pre-line;"">• <strong>Nội dung chi tiết &amp; Quyền lợi:</strong><br/>{System.Net.WebUtility.HtmlEncode(note ?? "Theo quy định hiện hành của công ty.")}</p>
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset=""UTF-8"">
+    <meta name=""viewport"" content=""width=device-width, initial-scale=1.0"">
+    <style>
+        body {{ font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; line-height: 1.6; color: #1e293b; background-color: #f8fafc; margin: 0; padding: 0; }}
+        .wrapper {{ max-width: 600px; margin: 20px auto; background: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 15px rgba(0,0,0,0.05); border: 1px solid #e2e8f0; }}
+        .header {{ background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%); color: #ffffff; padding: 32px 24px; text-align: center; }}
+        .header h1 {{ margin: 0; font-size: 22px; font-weight: 700; }}
+        .header p {{ margin: 8px 0 0 0; font-size: 14px; opacity: 0.95; }}
+        .content {{ padding: 32px 28px; }}
+        .greeting {{ font-size: 16px; font-weight: 600; color: #0f172a; margin-bottom: 12px; }}
+        .card {{ background-color: #f8fafc; border-left: 4px solid #2563eb; padding: 18px; margin: 20px 0; border-radius: 6px; border: 1px solid #e2e8f0; border-left-width: 4px; }}
+        .salary-highlight {{ color: #1d4ed8; font-weight: 700; font-size: 15px; }}
+        .steps {{ background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 16px 20px; margin: 20px 0; }}
+        .steps h4 {{ margin: 0 0 10px 0; font-size: 14px; color: #166534; }}
+        .steps ul {{ margin: 0; padding-left: 20px; font-size: 13px; color: #15803d; }}
+        .steps li {{ margin-bottom: 6px; }}
+        .footer {{ background-color: #f8fafc; padding: 20px 24px; text-align: center; border-top: 1px solid #e2e8f0; font-size: 12px; color: #94a3b8; }}
+    </style>
+</head>
+<body>
+    <div class=""wrapper"">
+        <div class=""header"">
+            <h1>HỆ THỐNG TUYỂN DỤNG ATS INDUSTRIAL</h1>
+            <p>Thư mời nhận việc chính thức (Offer Letter)</p>
+        </div>
+        <div class=""content"">
+            <div class=""greeting"">Kính gửi {System.Net.WebUtility.HtmlEncode(candidateName)},</div>
+            <p style=""font-size: 14px; color: #334155; margin: 0 0 16px 0;"">
+                Chúc mừng bạn đã xuất sắc vượt qua vòng phỏng vấn! Ban Tuyển dụng Nhân sự trân trọng gửi tới bạn <strong>Thư mời nhận việc (Offer Letter)</strong> với các thông tin chi tiết như sau:
+            </p>
+
+            <div class=""card"">
+                <div style=""margin-bottom: 8px; font-size: 14px;""><strong>👔 Vị trí tiếp nhận:</strong> <span style=""color: #1d4ed8; font-weight: 600;"">{System.Net.WebUtility.HtmlEncode(jobTitle)}</span></div>
+                <div style=""margin-bottom: 8px; font-size: 14px;""><strong>🏢 Đơn vị / Phòng ban:</strong> {System.Net.WebUtility.HtmlEncode(departmentName)}</div>
+                <div style=""margin-bottom: 8px; font-size: 14px;""><strong>💰 Mức lương thỏa thuận:</strong> <span class=""salary-highlight"">{offeredSalary:N0} VNĐ / tháng</span></div>
+                <div style=""margin-bottom: 8px; font-size: 14px;""><strong>📅 Ngày dự kiến nhận việc:</strong> {startDateFormatted}</div>
+                <div style=""margin-bottom: 8px; font-size: 14px;""><strong>⏳ Hạn xác nhận Offer:</strong> {expiryDateFormatted} (trong vòng 72 giờ)</div>
+                <div style=""margin-top: 10px; font-size: 14px;""><strong>🎁 Chế độ đãi ngộ &amp; Nội dung chi tiết:</strong><br/>
+                    <div style=""margin-top: 6px; color: #334155;"">{encodedBenefits}</div>
+                </div>
+            </div>
+
+            <div class=""steps"">
+                <h4>Hướng dẫn xác nhận &amp; Tiếp nhận (Onboarding):</h4>
+                <ul>
+                    <li>Đăng nhập vào cổng ứng viên mục <strong>Hồ sơ của tôi</strong> để bấm <strong>Đồng ý</strong> hoặc phản hồi lại email này trong vòng <strong>72 giờ</strong>.</li>
+                    <li>Chuẩn bị sẵn bản gốc/photo CCCD gắn chip, giấy khám sức khỏe và thông tin tài khoản ngân hàng để hoàn tất thủ tục cấp mã nhân viên.</li>
+                    <li>Nếu có thắc mắc về chế độ đãi ngộ hoặc lịch nhận việc, vui lòng liên hệ trực tiếp Phòng Nhân sự để được hỗ trợ.</li>
+                </ul>
+            </div>
+
+            <p style=""font-size: 14px; color: #334155; margin: 16px 0 0 0;"">
+                Chúng tôi rất mong được chào đón và đồng hành cùng bạn!
+            </p>
+        </div>
+        <div class=""footer"">
+            <p style=""margin: 0 0 4px 0;""><strong>Ban Nhân Sự &amp; Tuyển Dụng ATS Industrial</strong></p>
+            <p style=""margin: 0;"">Email này được gửi tự động từ hệ thống tuyển dụng. Vui lòng không trả lời trực tiếp email này.</p>
+        </div>
     </div>
-    <p>Vui lòng phản hồi lại email này hoặc liên hệ trực tiếp bộ phận Nhân sự để xác nhận lịch nhận việc và hoàn tất hồ sơ khám sức khỏe / CCCD.</p>
-    <p style=""margin-top: 20px;"">Trân trọng,<br/><strong>Bộ phận Tuyển dụng Nhân sự</strong></p>
-  </div>
-</div>";
+</body>
+</html>";
                 await _emailService.SendEmailAsync(candidateEmail.Trim(), subject, htmlBody);
                 emailSent = true;
             }

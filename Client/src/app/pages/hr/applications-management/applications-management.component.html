@@ -1313,20 +1313,51 @@
           <div class="text-slate-600 dark:text-slate-300">Email nhận Offer: <b>{{ ofApp.email || 'Chưa cập nhật email' }}</b></div>
           <div class="text-slate-600 dark:text-slate-300">Vị trí: <b>{{ ofApp.jobTitle }}</b> ({{ ofApp.departmentName }})</div>
         </div>
-        <div>
-          <label class="font-bold text-slate-700 dark:text-slate-300 block mb-1">Mức lương thỏa thuận chính thức (VNĐ / tháng) *:</label>
-          <input type="number" step="500000" min="1000000" [ngModel]="offeredSalary()" (ngModelChange)="offeredSalary.set(+$event)"
-            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-bold text-amber-700" />
-          <p class="text-[11px] text-slate-500 mt-1">Hiển thị trong thư mời: <b>{{ offeredSalary() | number }} VNĐ / tháng</b></p>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div>
+            <label class="font-bold text-slate-700 dark:text-slate-300 block mb-1">
+              Mức lương thỏa thuận (VNĐ/tháng) <span class="text-red-500">*</span>
+            </label>
+            <input type="number" step="500000" min="1000000" max="500000000"
+              [ngModel]="offeredSalary()" (ngModelChange)="offeredSalary.set(+$event)"
+              (wheel)="$any($event.target).blur()"
+              [class.border-red-500]="!!getOfferSalaryError()"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-bold text-amber-700" />
+            @if (getOfferSalaryError()) {
+              <p class="text-[11px] text-red-600 mt-1 font-medium">{{ getOfferSalaryError() }}</p>
+            } @else {
+              <p class="text-[11px] text-slate-500 mt-1">Hiển thị: <b>{{ offeredSalary() | number }} VNĐ / tháng</b></p>
+            }
+          </div>
+          <div>
+            <label class="font-bold text-slate-700 dark:text-slate-300 block mb-1">
+              Ngày dự kiến nhận việc <span class="text-red-500">*</span>
+            </label>
+            <input type="date" [min]="minOfferStartDate"
+              [ngModel]="offerStartDate()" (ngModelChange)="offerStartDate.set($event)"
+              [class.border-red-500]="!!getOfferStartDateError()"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-semibold text-slate-800 dark:text-white" />
+            @if (getOfferStartDateError()) {
+              <p class="text-[11px] text-red-600 mt-1 font-medium">{{ getOfferStartDateError() }}</p>
+            }
+          </div>
         </div>
         <div>
-          <label class="font-bold text-slate-700 dark:text-slate-300 block mb-1">Nội dung chi tiết Offer &amp; Chế độ đãi ngộ (gửi kèm Email) *:</label>
+          <label class="font-bold text-slate-700 dark:text-slate-300 block mb-1">
+            Nội dung chi tiết Offer &amp; Chế độ đãi ngộ (gửi kèm Email) <span class="text-red-500">*</span>
+          </label>
           <textarea rows="4" [ngModel]="offerNote()" (ngModelChange)="offerNote.set($event)"
+            [class.border-red-500]="!!getOfferNoteError()"
+            placeholder="Nhập phụ cấp ăn ca, chuyên cần, hỗ trợ nhà ở, BHXH và các chế độ đãi ngộ..."
             class="w-full p-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 leading-relaxed"></textarea>
+          @if (getOfferNoteError()) {
+            <p class="text-[11px] text-red-600 mt-1 font-medium">{{ getOfferNoteError() }}</p>
+          }
         </div>
         <div class="flex justify-end gap-2 pt-2">
           <button type="button" (click)="showOfferModal.set(false)" class="px-4 py-2 rounded-xl border border-slate-300 font-semibold cursor-pointer">Hủy</button>
-          <button type="button" (click)="submitSendOffer()" class="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold shadow-sm cursor-pointer flex items-center gap-1.5">
+          <button type="button" [disabled]="!isOfferFormValid()" (click)="submitSendOffer()"
+            class="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5">
             <span>📧</span>
             <span>Xác nhận &amp; Gửi Offer Letter</span>
           </button>

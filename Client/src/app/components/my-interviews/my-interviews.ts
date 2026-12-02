@@ -525,28 +525,114 @@ export class MyInterviews implements OnInit {
   }
 
   /**
+   * Ngày sớm nhất có thể nhận việc (ngày mai, định dạng yyyy-MM-dd)
+   */
+  get minOfferStartDate(): string {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    return this.toDateInputString(d);
+  }
+
+  private toDateInputString(date: Date): string {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  private getDefaultOfferStartDate(): string {
+    const d = new Date();
+    d.setDate(d.getDate() + 7);
+    // Tránh Thứ 7 (6) và Chủ Nhật (0)
+    while (d.getDay() === 0 || d.getDay() === 6) {
+      d.setDate(d.getDate() + 1);
+    }
+    return this.toDateInputString(d);
+  }
+
+  selectDecision(decision: 'Passed' | 'Failed' | 'Consider'): void {
+    if (this.isReadOnly) return;
+    this.evaluationForm.decision = decision;
+    if (decision === 'Passed' && !this.evaluationForm.expectedStartDate) {
+      this.evaluationForm.expectedStartDate = this.getDefaultOfferStartDate();
+    }
+  }
+
+  getOfferSalaryError(): string {
+    if (this.isReadOnly || this.evaluationForm.decision !== 'Passed') return '';
+    const salary = this.evaluationForm.offeredSalary;
+    const isEmpty = salary === null || salary === undefined || (salary as any) === '';
+    if (isEmpty) {
+      return this.evaluationForm.sendOfferEmail
+        ? 'Vui lòng nhập mức lương thỏa thuận.'
+        : '';
+    }
+    const num = Number(salary);
+    if (Number.isNaN(num) || num < 1_000_000) {
+      return 'Mức lương thỏa thuận tối thiểu là 1.000.000 VNĐ/tháng.';
+    }
+    if (num > 500_000_000) {
+      return 'Mức lương không vượt quá 500.000.000 VNĐ/tháng.';
+    }
+    return '';
+  }
+
+  getOfferStartDateError(): string {
+    if (this.isReadOnly || this.evaluationForm.decision !== 'Passed') return '';
+    const dateStr = (this.evaluationForm.expectedStartDate || '').trim();
+    if (!dateStr) {
+      return this.evaluationForm.sendOfferEmail
+        ? 'Vui lòng chọn ngày dự kiến nhận việc.'
+        : '';
+    }
+    if (dateStr < this.minOfferStartDate) {
+      return 'Ngày dự kiến nhận việc phải sau ngày hôm nay.';
+    }
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const parsed = new Date(y, m - 1, d);
+    if (parsed.getDay() === 0 || parsed.getDay() === 6) {
+      return 'Ngày nhận việc không được rơi vào Thứ 7 hoặc Chủ Nhật.';
+    }
+    return '';
+  }
+
+  getOfferNoteError(): string {
+    if (this.isReadOnly || this.evaluationForm.decision !== 'Passed') return '';
+    const note = (this.evaluationForm.offerNote || '').trim();
+    if (this.evaluationForm.sendOfferEmail && note.length < 10) {
+      return 'Vui lòng nhập chế độ đãi ngộ & phụ cấp (tối thiểu 10 ký tự) để hiển thị trong thư Offer.';
+    }
+    return '';
+  }
+
+  /**
    * Check if evaluation form is valid
    */
   isEvaluationFormValid(): boolean {
-    return this.evaluationForm.technicalSkills > 0 &&
-      this.evaluationForm.communication > 0 &&
-      this.evaluationForm.attitude > 0 &&
-      this.evaluationForm.experience > 0 &&
-      this.evaluationForm.decision !== '' &&
-      this.evaluationForm.comment.trim().length > 0;
+    const f = this.evaluationForm;
+    const baseValid = f.technicalSkills > 0 &&
+      f.communication > 0 &&
+      f.attitude > 0 &&
+      f.experience > 0 &&
+      f.decision !== '' &&
+      f.comment.trim().length > 0;
+
+    if (!baseValid) return false;
+
+    if (f.decision === 'Passed') {
+      return !this.getOfferSalaryError() &&
+        !this.getOfferStartDateError() &&
+        !this.getOfferNoteError();
+    }
+
+    return true;
   }
 
   /**
    * Validate form before submit
    */
   validateForm(): boolean {
-    const f = this.evaluationForm;
-    return f.technicalSkills > 0 &&
-      f.communication > 0 &&
-      f.attitude > 0 &&
-      f.experience > 0 &&
-      f.decision !== '' &&
-      f.comment.trim().length > 0;
+    return this.isEvaluationFormValid();
   }
 
   /**

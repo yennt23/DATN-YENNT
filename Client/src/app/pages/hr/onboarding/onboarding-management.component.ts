@@ -95,6 +95,7 @@ export class OnboardingManagementComponent implements OnInit {
   showOfferModal = signal<boolean>(false);
   offerTarget = signal<OnboardingRecord | null>(null);
   offeredSalary = signal<number>(15000000);
+  offerStartDate = signal<string>('');
   offerNote = signal<string>('');
   isSendingOffer = signal<boolean>(false);
 
@@ -490,10 +491,60 @@ export class OnboardingManagementComponent implements OnInit {
   }
 
   // ── Gửi Offer Letter & Phản hồi Offer trực tiếp tại màn hình Tiếp Nhận & Onboarding ──
+  get minOfferStartDate(): string {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  private getDefaultOfferStartDate(): string {
+    const d = new Date();
+    d.setDate(d.getDate() + 7);
+    while (d.getDay() === 0 || d.getDay() === 6) {
+      d.setDate(d.getDate() + 1);
+    }
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  getOfferSalaryError(): string {
+    const val = Number(this.offeredSalary());
+    if (!val || Number.isNaN(val) || val < 1_000_000) {
+      return 'Mức lương thỏa thuận tối thiểu là 1.000.000 VNĐ/tháng.';
+    }
+    if (val > 500_000_000) {
+      return 'Mức lương không vượt quá 500.000.000 VNĐ/tháng.';
+    }
+    return '';
+  }
+
+  getOfferStartDateError(): string {
+    const dateStr = (this.offerStartDate() || '').trim();
+    if (!dateStr) return 'Vui lòng chọn ngày dự kiến nhận việc.';
+    if (dateStr < this.minOfferStartDate) return 'Ngày dự kiến nhận việc phải sau ngày hôm nay.';
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const parsed = new Date(y, m - 1, d);
+    if (parsed.getDay() === 0 || parsed.getDay() === 6) {
+      return 'Ngày nhận việc không được rơi vào Thứ 7 hoặc Chủ Nhật.';
+    }
+    return '';
+  }
+
+  getOfferNoteError(): string {
+    if ((this.offerNote() || '').trim().length < 10) {
+      return 'Vui lòng nhập chế độ đãi ngộ & nội dung Offer (tối thiểu 10 ký tự).';
+    }
+    return '';
+  }
+
+  isOfferFormValid(): boolean {
+    return !this.getOfferSalaryError() && !this.getOfferStartDateError() && !this.getOfferNoteError();
+  }
+
   openOfferModal(item: OnboardingRecord): void {
     this.offerTarget.set(item);
     const defaultSalary = item.offeredSalary || (item.recruitmentTrack === 'PROFESSIONAL' ? 18000000 : 9500000);
     this.offeredSalary.set(defaultSalary);
+    this.offerStartDate.set(this.getDefaultOfferStartDate());
     this.offerNote.set(
       item.offerResponseNote ||
       (item.recruitmentTrack === 'PROFESSIONAL'
@@ -510,8 +561,10 @@ export class OnboardingManagementComponent implements OnInit {
 
   confirmSendOffer(): void {
     const target = this.offerTarget();
-    if (!target || this.offeredSalary() <= 0) {
-      this.toast.warning('Thiếu thông tin', 'Mức lương đề nghị trong Offer phải lớn hơn 0.');
+    if (!target) return;
+    const errMsg = this.getOfferSalaryError() || this.getOfferStartDateError() || this.getOfferNoteError();
+    if (errMsg) {
+      this.toast.warning('Thông tin Offer chưa hợp lệ', errMsg);
       return;
     }
 
@@ -521,6 +574,7 @@ export class OnboardingManagementComponent implements OnInit {
 
     this.http.post<any>(`${environment.apiUrl}/applications/${target.applicationId}/send-offer`, {
       offeredSalary: salary,
+      expectedStartDate: this.offerStartDate(),
       note
     }).subscribe({
       next: (res) => {

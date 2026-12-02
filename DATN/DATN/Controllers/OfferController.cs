@@ -142,7 +142,7 @@ namespace DATN.Controllers
                         await emailService.SendEmailWithCcAsync(
                             toEmail: payload.CandidateEmail,
                             ccEmails: ccEmails,
-                            subject: $"[V9 TECH] THƯ MỜI NHẬN VIỆC - {payload.CandidateName}",
+                            subject: $"[ATS Industrial] Thư Mời Nhận Việc (Job Offer) - {payload.Position}",
                             body: emailBody
                         );
                     }
@@ -150,7 +150,7 @@ namespace DATN.Controllers
                     {
                         await emailService.SendEmailAsync(
                             toEmail: payload.CandidateEmail,
-                            subject: $"[V9 TECH] THƯ MỜI NHẬN VIỆC - {payload.CandidateName}",
+                            subject: $"[ATS Industrial] Thư Mời Nhận Việc (Job Offer) - {payload.Position}",
                             body: emailBody
                         );
                     }
@@ -337,68 +337,70 @@ namespace DATN.Controllers
                 _ => dto.ContractType
             };
 
-            var startDateFormatted = DateTime.Parse(dto.StartDate).ToString("dd/MM/yyyy");
-            var expiryDateFormatted = DateTime.Parse(dto.ExpiryDate).ToString("dd/MM/yyyy");
+            var startDateFormatted = DateTime.TryParse(dto.StartDate, out var parsedStart)
+                ? parsedStart.ToString("dd/MM/yyyy")
+                : dto.StartDate;
+            var expiryDateFormatted = DateTime.TryParse(dto.ExpiryDate, out var parsedExpiry)
+                ? parsedExpiry.ToString("dd/MM/yyyy")
+                : dto.ExpiryDate;
             var salaryFormatted = dto.Salary.ToString("N0");
+            var safeCandidateName = System.Net.WebUtility.HtmlEncode(dto.CandidateName);
+            var safePosition = System.Net.WebUtility.HtmlEncode(dto.Position);
+            var safeContract = System.Net.WebUtility.HtmlEncode(contractTypeName);
 
-            return $@"
-<!DOCTYPE html>
-<html>
+            return $@"<!DOCTYPE html>
+<html lang=""vi"">
 <head>
-    <meta charset=""UTF-8"">
-    <style>
-        body {{ font-family: 'Segoe UI', Arial, sans-serif; line-height: 1.6; color: #333; }}
-        .container {{ max-width: 600px; margin: 0 auto; padding: 20px; background: #f9fafb; }}
-        .content {{ background: white; padding: 30px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }}
-        .header {{ border-bottom: 3px solid #2563eb; padding-bottom: 15px; margin-bottom: 20px; }}
-        .offer-box {{ background: #eff6ff; border-left: 4px solid #2563eb; padding: 20px; margin: 20px 0; border-radius: 4px; }}
-        .offer-box h3 {{ color: #1e40af; margin-top: 0; }}
-        .offer-box ul {{ list-style: none; padding: 0; }}
-        .offer-box li {{ padding: 8px 0; }}
-        .footer {{ margin-top: 30px; padding-top: 20px; border-top: 1px solid #e5e7eb; font-size: 14px; color: #6b7280; }}
-        .highlight {{ color: #2563eb; font-weight: bold; }}
-    </style>
+<meta charset=""UTF-8"" />
+<style>
+  body {{ font-family: 'Segoe UI', Arial, sans-serif; background-color: #f4f6f9; margin: 0; padding: 24px; color: #1e293b; }}
+  .wrapper {{ max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 16px rgba(15,23,42,0.08); }}
+  .header {{ background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%); color: #ffffff; padding: 28px 32px; }}
+  .header .brand {{ font-size: 13px; letter-spacing: 1px; text-transform: uppercase; opacity: 0.9; margin-bottom: 6px; }}
+  .header h1 {{ margin: 0; font-size: 22px; font-weight: 700; }}
+  .content {{ padding: 28px 32px; line-height: 1.65; font-size: 14px; }}
+  .card {{ background: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid #2563eb; border-radius: 8px; padding: 16px 20px; margin: 20px 0; }}
+  .card table {{ width: 100%; border-collapse: collapse; font-size: 13.5px; }}
+  .card td {{ padding: 6px 0; vertical-align: top; }}
+  .card td.label {{ color: #64748b; width: 42%; }}
+  .card td.value {{ color: #0f172a; font-weight: 600; }}
+  .steps {{ background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 14px 18px; margin: 18px 0; font-size: 13.5px; color: #166534; }}
+  .footer {{ background: #f8fafc; border-top: 1px solid #e2e8f0; padding: 18px 32px; font-size: 12px; color: #64748b; text-align: center; }}
+</style>
 </head>
 <body>
-    <div class=""container"">
-        <div class=""content"">
-            <div class=""header"">
-                <h2 style=""color: #2563eb; margin: 0;"">🎉 THƯ MỜI NHẬN VIỆC</h2>
-                <p style=""margin: 5px 0 0 0; color: #6b7280;"">V9 TECH - Technology Solutions</p>
-            </div>
-
-            <p>Thân gửi bạn <strong>{dto.CandidateName}</strong>,</p>
-
-            <p>Thay mặt Ban lãnh đạo công ty <strong>V9 TECH</strong>, bộ phận Tuyển dụng trân trọng cảm ơn bạn đã tham gia phỏng vấn cho vị trí <strong>{dto.Position}</strong>. Chúng tôi rất ấn tượng với năng lực và kinh nghiệm của bạn.</p>
-
-            <p>Chúng tôi trân trọng mời bạn gia nhập đội ngũ V9 TECH với các điều khoản chính thức sau:</p>
-
-            <div class=""offer-box"">
-                <h3>📋 ĐIỀU KHOẢN OFFER</h3>
-                <ul>
-                    <li>📅 <strong>Ngày bắt đầu:</strong> {startDateFormatted}</li>
-                    <li>💰 <strong>Mức lương:</strong> <span class=""highlight"">{salaryFormatted} VNĐ</span> Gross</li>
-                    <li>📝 <strong>Loại hợp đồng:</strong> {contractTypeName}</li>
-                    <li>⏳ <strong>Hạn phản hồi:</strong> {expiryDateFormatted}</li>
-                </ul>
-            </div>
-
-            <p>Chi tiết đầy đủ về các quyền lợi, chế độ đãi ngộ, và trách nhiệm công việc vui lòng xem file <strong>Offer_Letter.pdf</strong> đính kèm theo email này (nếu có).</p>
-
-            <p>Vui lòng xác nhận việc <strong>CHẤP NHẬN</strong> hoặc <strong>TỪ CHỐI</strong> offer này qua email trước ngày <strong class=""highlight"">{expiryDateFormatted}</strong>.</p>
-
-            <p>Chúng tôi rất mong được chào đón bạn trở thành thành viên chính thức của V9 TECH! 🎉</p>
-
-            <div class=""footer"">
-                <p style=""margin: 5px 0;""><strong>Trân trọng,</strong></p>
-                <p style=""margin: 5px 0; color: #2563eb;""><strong>Phòng Nhân Sự - V9 TECH</strong></p>
-                <p style=""margin: 5px 0;"">📧 hr@v9tech.vn | 📞 +84 123 456 789</p>
-                <p style=""margin: 15px 0 0 0; font-size: 12px; color: #9ca3af;"">
-                    Email này được gửi tự động từ hệ thống tuyển dụng V9 TECH.
-                </p>
-            </div>
-        </div>
+  <div class=""wrapper"">
+    <div class=""header"">
+      <div class=""brand"">HỆ THỐNG TUYỂN DỤNG ATS INDUSTRIAL</div>
+      <h1>Thư Mời Nhận Việc (Job Offer)</h1>
     </div>
+    <div class=""content"">
+      <p>Kính gửi <strong>{safeCandidateName}</strong>,</p>
+      <p>Chúc mừng bạn đã xuất sắc vượt qua vòng phỏng vấn cho vị trí <strong>{safePosition}</strong>. Bộ phận Tuyển dụng trân trọng gửi tới bạn Thư mời nhận việc với các điều khoản chính thức sau:</p>
+
+      <div class=""card"">
+        <table>
+          <tr><td class=""label"">Vị trí tiếp nhận:</td><td class=""value"">{safePosition}</td></tr>
+          <tr><td class=""label"">Mức lương thỏa thuận:</td><td class=""value"" style=""color:#1d4ed8; font-size:15px;"">{salaryFormatted} VNĐ / tháng</td></tr>
+          <tr><td class=""label"">Ngày dự kiến nhận việc:</td><td class=""value"">{startDateFormatted}</td></tr>
+          <tr><td class=""label"">Loại hợp đồng:</td><td class=""value"">{safeContract}</td></tr>
+          <tr><td class=""label"">Hạn phản hồi Offer:</td><td class=""value"" style=""color:#dc2626;"">{expiryDateFormatted}</td></tr>
+        </table>
+      </div>
+
+      <div class=""steps"">
+        <strong>Hướng dẫn xác nhận Offer:</strong><br/>
+        • Vui lòng đăng nhập Cổng Ứng Viên (mục <strong>Hồ sơ của tôi</strong>) để xem chi tiết và bấm <strong>Đồng ý / Từ chối Offer</strong> trước ngày <strong>{expiryDateFormatted}</strong>.<br/>
+        • Sau khi xác nhận, Bộ phận Nhân sự sẽ liên hệ hướng dẫn thủ tục tiếp nhận (Onboarding) và bổ sung hồ sơ.
+      </div>
+
+      <p>Rất mong được chào đón bạn gia nhập đội ngũ của chúng tôi!</p>
+      <p style=""margin-bottom:0;"">Trân trọng,<br/><strong>Ban Nhân Sự &amp; Tuyển Dụng ATS Industrial</strong></p>
+    </div>
+    <div class=""footer"">
+      Email này được gửi tự động từ Hệ thống Quản lý Tuyển dụng ATS Industrial. Vui lòng không trả lời trực tiếp email này.
+    </div>
+  </div>
 </body>
 </html>";
         }
