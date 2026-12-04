@@ -283,7 +283,7 @@ namespace DATN.Controllers
                 .Select(i => new
                 {
                     interviewId = i.InterviewId,
-                    candidateName = i.Application.Candidate != null ? i.Application.Candidate.FullName : "N/A",
+                    candidateName = !string.IsNullOrEmpty(i.Application.ContactName) ? i.Application.ContactName : (i.Application.Candidate != null ? i.Application.Candidate.FullName : "N/A"),
                     jobTitle = i.Application.Job != null ? i.Application.Job.Title : "N/A",
                     scheduledStart = i.ScheduledStart
                 })

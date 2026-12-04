@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using UglyToad.PdfPig;
 using DATN.Data;
+using DATN.Helpers;
 using DATN.DTOs.Ai;
 using DATN.Services.Interfaces;
 
@@ -16,17 +17,45 @@ public class AiScreeningService : IAiScreeningService
     private readonly HttpClient _httpClient;
     private readonly IGeminiApiKeyProvider _apiKeyProvider;
     private readonly ILogger<AiScreeningService> _logger;
+    private readonly IWebHostEnvironment _environment;
+
+    /// <summary>Độ dài tối đa văn bản CV gửi cho AI (tránh vượt giới hạn token)</summary>
+    private const int MaxAiInputLength = 15000;
 
     public AiScreeningService(
         DATNContext dbContext,
         HttpClient httpClient,
         IGeminiApiKeyProvider apiKeyProvider,
-        ILogger<AiScreeningService> logger)
+        ILogger<AiScreeningService> logger,
+        IWebHostEnvironment environment)
     {
         _dbContext = dbContext;
         _httpClient = httpClient;
         _apiKeyProvider = apiKeyProvider;
         _logger = logger;
+        _environment = environment;
+    }
+
+    /// <summary>
+    /// Lưu file CV gốc vào wwwroot/uploads/cvs với tên ngẫu nhiên (không đoán được), trả về đường dẫn tương đối.
+    /// </summary>
+    private async Task<string?> SaveOriginalCvAsync(byte[] fileBytes, string originalFileName)
+    {
+        try
+        {
+            var webRoot = _environment.WebRootPath ?? Path.Combine(Directory.GetCurrentDirectory(), "wwwroot");
+            var folder = Path.Combine(webRoot, "uploads", "cvs");
+            Directory.CreateDirectory(folder);
+
+            var storedName = $"screening_{Guid.NewGuid():N}.pdf";
+            await File.WriteAllBytesAsync(Path.Combine(folder, storedName), fileBytes);
+            return $"/uploads/cvs/{storedName}";
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Không lưu được file CV gốc {FileName}", originalFileName);
+            return null;
+        }
     }
 
     public async Task<List<ActiveCampaignDto>> GetActiveCampaignsAsync()
@@ -130,34 +159,75 @@ public class AiScreeningService : IAiScreeningService
                 fileBytes = memoryStream.ToArray();
             }
 
-            // Trích xuất text từ file PDF bằng PdfPig
+            // Trích xuất text từ file PDF bằng PdfPig (giữ xuống dòng để nhận diện các trường cá nhân)
             try
             {
-                using var pdfStream = new MemoryStream(fileBytes);
-                using var document = PdfDocument.Open(pdfStream);
-                var sb = new StringBuilder();
-                foreach (var page in document.GetPages())
-                {
-                    sb.AppendLine(page.Text);
-                }
-                cvText = sb.ToString();
+                cvText = PiiMaskingHelper.ExtractPdfText(fileBytes);
             }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Không thể đọc văn bản từ file PDF: {FileName}", file.FileName);
             }
 
-            // Gọi AI Gemini để phân tích và chấm điểm
-            var screeningResult = await AnalyzeCvWithGeminiAsync(
-                file.FileName,
-                cvText,
-                fileBytes,
-                jobTitle,
-                jobRequirements,
-                deptName,
-                skillsWeight,
-                experienceWeight,
-                healthShiftWeight);
+            // Thông tin liên hệ được bóc tách cục bộ trên máy chủ, KHÔNG nhờ AI đọc
+            var contact = PiiMaskingHelper.ExtractContactInfo(cvText, null, file.FileName);
+
+            CandidateScreeningResultDto screeningResult;
+            if (cvText.Trim().Length < PiiMaskingHelper.MinReadableTextLength)
+            {
+                // PDF scan dạng ảnh: không thể ẩn danh văn bản nên KHÔNG gửi file cho AI
+                screeningResult = BuildManualReviewResult(file.FileName);
+            }
+            else
+            {
+                // Ẩn danh hóa văn bản CV rồi TỰ KIỂM TRA LẠI trước khi gửi cho Gemini
+                var masked = PiiMaskingHelper.MaskForAi(cvText, new[] { contact.FullName }, file.FileName);
+                var aiInput = masked.MaskedText.Length > MaxAiInputLength ? masked.MaskedText[..MaxAiInputLength] : masked.MaskedText;
+
+                if (!masked.IsSafeForAi)
+                {
+                    // Còn sót dữ liệu cá nhân → chặn, KHÔNG gửi AI, chuyển HR đánh giá thủ công
+                    _logger.LogWarning("Chặn gửi AI cho {FileName}: {Issues}", file.FileName, string.Join("; ", masked.ResidualIssues));
+                    screeningResult = BuildManualReviewResult(file.FileName,
+                        "Hệ thống tự kiểm tra sau khi ẩn danh vẫn phát hiện dữ liệu cá nhân (" + string.Join(", ", masked.ResidualIssues)
+                        + ") nên KHÔNG gửi CV này cho AI. HR cần đánh giá thủ công.");
+                    screeningResult.PiiRedactedCount = masked.RedactedCount;
+                    screeningResult.PiiRedactedByType = masked.RedactedByType;
+                    screeningResult.PiiResidualIssues = masked.ResidualIssues;
+                    screeningResult.PiiVerifiedChecks = masked.VerifiedChecks;
+                }
+                else
+                {
+                var aiInputHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(aiInput)));
+                // Nhật ký máy chủ: đếm theo loại + mã băm nội dung gửi AI (để đối chiếu với màn hình HR)
+                _logger.LogInformation("Gửi AI CV {FileName}: đã che {Counts}; SHA-256 nội dung = {Hash}",
+                    file.FileName, string.Join(", ", masked.RedactedByType.Select(kv => $"{kv.Key}={kv.Value}")), aiInputHash);
+
+                screeningResult = await AnalyzeCvWithGeminiAsync(
+                    file.FileName,
+                    aiInput,
+                    jobTitle,
+                    jobRequirements,
+                    deptName,
+                    skillsWeight,
+                    experienceWeight,
+                    healthShiftWeight);
+                screeningResult.IsPiiMasked = true;
+                screeningResult.PiiRedactedCount = masked.RedactedCount;
+                // Lưu lại đúng văn bản đã gửi AI để HR/Admin kiểm tra (audit)
+                screeningResult.AiInputText = aiInput;
+                screeningResult.AiInputSha256 = aiInputHash;
+                screeningResult.PiiRedactedByType = masked.RedactedByType;
+                screeningResult.PiiVerifiedChecks = masked.VerifiedChecks;
+                }
+            }
+
+            screeningResult.CandidateName = string.IsNullOrWhiteSpace(contact.FullName) ? ExtractNameFromFileName(file.FileName) : contact.FullName;
+            screeningResult.Email = contact.Email ?? "";
+            screeningResult.Phone = contact.Phone ?? "";
+
+            // Lưu file CV gốc trên máy chủ để HR/Admin mở đối chiếu (file gốc KHÔNG được gửi cho AI)
+            screeningResult.CvFileUrl = await SaveOriginalCvAsync(fileBytes, file.FileName);
 
             results.Add(screeningResult);
         }
@@ -166,10 +236,26 @@ public class AiScreeningService : IAiScreeningService
         return results.OrderByDescending(r => r.MatchingScore).ToList();
     }
 
+    private static CandidateScreeningResultDto BuildManualReviewResult(string fileName, string? reason = null) => new()
+    {
+        ManualReviewReason = reason ?? "PDF dạng ảnh scan, không đọc được chữ để ẩn danh",
+        Id = Guid.NewGuid().ToString(),
+        FileName = fileName,
+        MatchingScore = 0,
+        SkillsScore = 0,
+        ExperienceScore = 0,
+        HealthShiftScore = 0,
+        SummaryReview = reason ?? "CV là file PDF dạng ảnh scan, không trích xuất được văn bản để ẩn danh dữ liệu cá nhân nên KHÔNG gửi cho AI. HR cần đánh giá thủ công.",
+        Weaknesses = new List<string> { reason == null ? "Không đọc được văn bản trong CV (PDF scan)" : "Chưa ẩn danh hoàn toàn – không gửi AI" },
+        IsQualified = false,
+        IsPiiMasked = false,
+        Status = "Need_Manual_Review"
+    };
+
+    /// <param name="maskedCvText">Văn bản CV ĐÃ ẨN DANH (không chứa họ tên, email, SĐT, CCCD, ngày sinh, địa chỉ...)</param>
     private async Task<CandidateScreeningResultDto> AnalyzeCvWithGeminiAsync(
         string fileName,
-        string cvText,
-        byte[] fileBytes,
+        string maskedCvText,
         string jobTitle,
         string jobRequirements,
         string deptName,
@@ -183,9 +269,9 @@ public class AiScreeningService : IAiScreeningService
         {
             try
             {
-                var prompt = BuildScreeningPrompt(jobTitle, jobRequirements, deptName, skillsWeight, experienceWeight, healthShiftWeight, cvText);
+                var prompt = BuildScreeningPrompt(jobTitle, jobRequirements, deptName, skillsWeight, experienceWeight, healthShiftWeight, maskedCvText);
 
-                var base64Pdf = Convert.ToBase64String(fileBytes);
+                // Chỉ gửi VĂN BẢN đã ẩn danh, không gửi file PDF gốc (file gốc chứa ảnh chân dung, chữ ký, thông tin cá nhân)
                 var requestBody = new
                 {
                     contents = new[]
@@ -194,15 +280,7 @@ public class AiScreeningService : IAiScreeningService
                         {
                             parts = new object[]
                             {
-                                new { text = prompt },
-                                new
-                                {
-                                    inlineData = new
-                                    {
-                                        mimeType = "application/pdf",
-                                        data = base64Pdf
-                                    }
-                                }
+                                new { text = prompt }
                             }
                         }
                     },
@@ -267,7 +345,7 @@ public class AiScreeningService : IAiScreeningService
         }
 
         // Fallback Heuristic Matcher: Đảm bảo demo luôn mượt mà kể cả khi mạng chập chờn
-        return FallbackHeuristicAnalysis(fileName, cvText, jobTitle, skillsWeight, experienceWeight, healthShiftWeight);
+        return FallbackHeuristicAnalysis(fileName, jobTitle, skillsWeight, experienceWeight, healthShiftWeight);
     }
 
     private string BuildScreeningPrompt(
@@ -277,11 +355,19 @@ public class AiScreeningService : IAiScreeningService
         int skillsWeight,
         int experienceWeight,
         int healthShiftWeight,
-        string cvText)
+        string maskedCvText)
     {
+        // Giới hạn độ dài để tránh vượt giới hạn token
+        if (maskedCvText.Length > MaxAiInputLength) maskedCvText = maskedCvText[..MaxAiInputLength];
+
         return $@"
 Bạn là Giám đốc Tuyển dụng Nhân sự kiêm Chuyên gia AI của Tập đoàn Sản xuất Công nghiệp lớn.
-Hãy phân tích file CV PDF đính kèm của ứng viên ứng tuyển vào vị trí dưới đây:
+Hãy phân tích NỘI DUNG CV đã được ẩn danh của ứng viên ứng tuyển vào vị trí dưới đây.
+
+**QUY TẮC BẢO VỆ DỮ LIỆU CÁ NHÂN (Nghị định 13/2023/NĐ-CP) - BẮT BUỘC TUÂN THỦ:**
+- CV đã được che các thông tin định danh, hiển thị dưới dạng nhãn [REDACTED_...]. KHÔNG cố suy đoán hay khôi phục các thông tin này.
+- KHÔNG đánh giá, KHÔNG nhắc đến họ tên, giới tính, tuổi, quê quán, tình trạng hôn nhân, tôn giáo, dân tộc của ứng viên.
+- Chỉ chấm điểm dựa trên kỹ năng, kinh nghiệm, học vấn, chứng chỉ và khả năng đáp ứng điều kiện làm việc.
 
 **THÔNG TIN CÔNG VIỆC:**
 - Vị trí: {jobTitle}
@@ -293,12 +379,14 @@ Hãy phân tích file CV PDF đính kèm của ứng viên ứng tuyển vào v�
 - Kinh nghiệm thực tế tại nhà máy / dây chuyền: {experienceWeight}%
 - Sức khỏe, tính kỷ luật & Sẵn sàng làm ca kíp: {healthShiftWeight}%
 
-Hãy đọc kỹ file PDF CV của ứng viên, bóc tách thông tin và chấm điểm.
-BẮT BUỘC trả về duy nhất một chuỗi JSON thuần tuý (JSON object, KHÔNG kèm markdown ```json ```):
+**NỘI DUNG CV (ĐÃ ẨN DANH):**
+""""""
+{maskedCvText}
+""""""
+
+Hãy đọc kỹ nội dung CV trên, bóc tách kỹ năng/kinh nghiệm và chấm điểm.
+BẮT BUỘC trả về duy nhất một chuỗi JSON thuần tuý (JSON object, KHÔNG kèm markdown ```json ```), KHÔNG chứa bất kỳ thông tin cá nhân nào:
 {{
-  ""candidateName"": ""Họ và tên ứng viên trích xuất từ CV"",
-  ""email"": ""Email ứng viên"",
-  ""phone"": ""Số điện thoại"",
   ""skillsScore"": <điểm 0-100 theo tiêu chí kỹ năng>,
   ""experienceScore"": <điểm 0-100 theo tiêu chí kinh nghiệm>,
   ""healthShiftScore"": <điểm 0-100 theo tiêu chí sức khỏe ca kíp>,
@@ -339,10 +427,11 @@ BẮT BUỘC trả về duy nhất một chuỗi JSON thuần tuý (JSON object,
             {
                 data.Id = Guid.NewGuid().ToString();
                 data.FileName = fileName;
-                if (string.IsNullOrWhiteSpace(data.CandidateName))
-                {
-                    data.CandidateName = ExtractNameFromFileName(fileName);
-                }
+                data.Status = "Analyzed";
+                // Họ tên / email / SĐT KHÔNG lấy từ AI, được gán từ kết quả bóc tách cục bộ ở ScreenBulkCvsAsync
+                data.CandidateName = "";
+                data.Email = "";
+                data.Phone = "";
                 return data;
             }
         }
@@ -356,16 +445,12 @@ BẮT BUỘC trả về duy nhất một chuỗi JSON thuần tuý (JSON object,
 
     private CandidateScreeningResultDto FallbackHeuristicAnalysis(
         string fileName,
-        string cvText,
         string jobTitle,
         int skillsWeight,
         int experienceWeight,
         int healthShiftWeight)
     {
-        string candidateName = ExtractNameFromFileName(fileName);
-        string email = ExtractRegex(cvText, @"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}") ?? $"{candidateName.ToLower().Replace(" ", "")}@gmail.com";
-        string phone = ExtractRegex(cvText, @"(0[3|5|7|8|9])+([0-9]{8})\b") ?? "0988 123 456";
-
+        // Họ tên / email / SĐT được gán ở ScreenBulkCvsAsync từ kết quả bóc tách cục bộ (không bịa dữ liệu liên hệ)
         var skills = new List<string> { "Kỷ luật 5S", "Làm việc ca kíp", "Đọc bản vẽ kỹ thuật", "Lắp ráp linh kiện", "Kiểm tra chất lượng (QC)" };
         if (jobTitle.Contains("Bảo trì", StringComparison.OrdinalIgnoreCase) || jobTitle.Contains("Kỹ sư", StringComparison.OrdinalIgnoreCase))
         {
@@ -387,9 +472,6 @@ BẮT BUỘC trả về duy nhất một chuỗi JSON thuần tuý (JSON object,
         return new CandidateScreeningResultDto
         {
             Id = Guid.NewGuid().ToString(),
-            CandidateName = candidateName,
-            Email = email,
-            Phone = phone,
             FileName = fileName,
             MatchingScore = finalScore,
             SkillsScore = sScore,
@@ -401,7 +483,7 @@ BẮT BUỘC trả về duy nhất một chuỗi JSON thuần tuý (JSON object,
             Weaknesses = new List<string> { "Cần đào tạo thêm về quy trình an toàn đặc thù phân xưởng" },
             SuggestedRole = jobTitle,
             IsQualified = finalScore >= 70,
-            Status = "Analyzed"
+            Status = "AI_Unavailable"
         };
     }
 
@@ -470,11 +552,26 @@ BẮT BUỘC trả về duy nhất một chuỗi JSON thuần tuý (JSON object,
                 var existingApp = await _dbContext.Applications
                     .FirstOrDefaultAsync(a => a.JobId == request.JobId && a.CandidateId == candidate.CandidateId);
 
+                // Điểm cuối cùng: HR/Admin điều chỉnh (nếu có) ưu tiên hơn điểm AI
+                var isOverridden = cDto.HrOverrideScore.HasValue && cDto.HrOverrideScore.Value != cDto.MatchingScore;
+                var finalScore = cDto.HrOverrideScore.HasValue ? Math.Clamp(cDto.HrOverrideScore.Value, 0, 100) : cDto.MatchingScore;
+                var safeCvUrl = IsSafeScreeningCvUrl(cDto.CvFileUrl) ? cDto.CvFileUrl : null;
+                var isScanned = cDto.Status == "Need_Manual_Review";
+
                 Guid appId;
                 if (existingApp != null)
                 {
                     appId = existingApp.ApplicationId;
                     existingApp.Status = "ACTIVE";
+                    existingApp.IsPiiMaskedBeforeAi = cDto.IsPiiMasked;
+                    existingApp.IsScannedOrUnparseablePdf = isScanned;
+                    if (isOverridden)
+                    {
+                        existingApp.IsAiOverriddenByHuman = true;
+                        existingApp.AiOverrideReason = cDto.HrReviewNote?.Trim();
+                    }
+                    if (string.IsNullOrWhiteSpace(existingApp.CvFileUrl) && safeCvUrl != null)
+                        existingApp.CvFileUrl = safeCvUrl;
                     existingApp.AiAnalysisSummary = cDto.SummaryReview;
                     existingApp.LastStageChangedAt = DateTime.UtcNow;
                     if (string.IsNullOrWhiteSpace(existingApp.ContactName) && !string.IsNullOrWhiteSpace(cDto.CandidateName))
@@ -501,10 +598,14 @@ BẮT BUỘC trả về duy nhất một chuỗi JSON thuần tuý (JSON object,
                         ContactEmail = string.IsNullOrWhiteSpace(cDto.Email) ? candidate.Email : cDto.Email.Trim(),
                         ContactPhone = string.IsNullOrWhiteSpace(cDto.Phone) ? candidate.Phone : cDto.Phone.Trim(),
                         ApplicationSource = "PDF_UPLOAD",
-                        ScoringMethod = "GEMINI_AI",
+                        ScoringMethod = isScanned ? "MANUAL" : "GEMINI_AI",
                         RawResumeText = cDto.SummaryReview,
                         AiAnalysisSummary = cDto.SummaryReview,
-                        CvFileUrl = !string.IsNullOrWhiteSpace(cDto.FileName) ? $"/uploads/cvs/{cDto.FileName}" : null
+                        CvFileUrl = safeCvUrl,
+                        IsPiiMaskedBeforeAi = cDto.IsPiiMasked,
+                        IsScannedOrUnparseablePdf = isScanned,
+                        IsAiOverriddenByHuman = isOverridden,
+                        AiOverrideReason = isOverridden ? cDto.HrReviewNote?.Trim() : null
                     };
                     _dbContext.Applications.Add(newApp);
                 }
@@ -514,18 +615,33 @@ BẮT BUỘC trả về duy nhất một chuỗi JSON thuần tuý (JSON object,
                 {
                     AiScoreId = Guid.NewGuid(),
                     ApplicationId = appId,
-                    MatchingScore = cDto.MatchingScore,
+                    MatchingScore = finalScore,
                     MatchedSkillsJson = JsonSerializer.Serialize(cDto.ExtractedSkills ?? new List<string>()),
                     Model = "gemini-2.5-flash",
                     BreakdownJson = JsonSerializer.Serialize(new
                     {
                         skillsScore = cDto.SkillsScore,
                         experienceScore = cDto.ExperienceScore,
-                        healthShiftScore = cDto.HealthShiftScore
+                        healthShiftScore = cDto.HealthShiftScore,
+                        aiOriginalScore = cDto.MatchingScore,
+                        hrOverrideScore = cDto.HrOverrideScore,
+                        screeningStatus = cDto.Status,
+                        piiMasked = cDto.IsPiiMasked,
+                        piiRedactedCount = cDto.PiiRedactedCount
                     }),
                     CreatedAt = DateTime.UtcNow
                 };
                 _dbContext.ApplicationAiScores.Add(aiScore);
+
+                // Nhật ký kiểm tra (audit): ai đã duyệt, AI chấm bao nhiêu, HR có sửa gì không
+                _dbContext.ApplicationNotes.Add(new Entities.ApplicationNote
+                {
+                    NoteId = Guid.NewGuid(),
+                    ApplicationId = appId,
+                    CreatedBy = request.ReviewedBy,
+                    CreatedAt = DateTime.UtcNow,
+                    Note = BuildScreeningAuditNote(cDto, finalScore, isOverridden, request.Note)
+                });
 
                 await _dbContext.SaveChangesAsync();
             }
@@ -536,5 +652,33 @@ BẮT BUỘC trả về duy nhất một chuỗi JSON thuần tuý (JSON object,
         }
 
         return true;
+    }
+
+    /// <summary>Chỉ chấp nhận đường dẫn CV do chính bước sàng lọc tạo ra (tránh client gửi đường dẫn tùy ý)</summary>
+    private static bool IsSafeScreeningCvUrl(string? url) =>
+        !string.IsNullOrWhiteSpace(url)
+        && Regex.IsMatch(url, @"^/uploads/cvs/screening_[0-9a-f]{32}\.pdf$");
+
+    private static string BuildScreeningAuditNote(CandidateScreeningResultDto c, int finalScore, bool isOverridden, string? forwardNote)
+    {
+        var sb = new StringBuilder();
+        sb.Append("[Sàng lọc AI] ");
+        sb.Append(c.Status switch
+        {
+            "Need_Manual_Review" => "CV dạng ảnh scan – không gửi AI, HR đánh giá thủ công. ",
+            "AI_Unavailable" => "AI không khả dụng – điểm ước lượng, cần HR kiểm tra. ",
+            _ => $"Điểm AI: {c.MatchingScore}/100. "
+        });
+        if (c.IsPiiMasked)
+            sb.Append($"Đã ẩn danh {c.PiiRedactedCount} trường dữ liệu cá nhân trước khi gửi AI (NĐ 13/2023). ");
+        if (isOverridden)
+            sb.Append($"HR điều chỉnh điểm {c.MatchingScore} → {finalScore}. ");
+        if (c.ContactEditedByHr)
+            sb.Append("HR đã sửa thông tin liên hệ bóc tách tự động. ");
+        if (!string.IsNullOrWhiteSpace(c.HrReviewNote))
+            sb.Append($"Lý do: {c.HrReviewNote.Trim()}. ");
+        if (!string.IsNullOrWhiteSpace(forwardNote))
+            sb.Append($"Ghi chú: {forwardNote.Trim()}");
+        return sb.ToString().Trim();
     }
 }

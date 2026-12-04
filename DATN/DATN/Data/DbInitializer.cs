@@ -64,6 +64,7 @@ namespace DATN.Data
             // 4. Seed dữ liệu mặc định chuẩn bằng EF Core C# (Departments, Jobs, Skills, Users...)
             await SeedDepartmentsAsync(context);
             await SeedJobTypesAsync(context);
+            await DeduplicateSkillsAsync(context);
             await SeedSkillsAsync(context);
             await SeedPipelineStagesAsync(context);
             await SeedRolesAsync(context);
@@ -462,6 +463,72 @@ END;
             Console.WriteLine($"✓ Seeded {missing.Count} JobTypes mặc định");
         }
 
+        /// <summary>
+        /// Gộp các kỹ năng trùng tên (do seed lặp mỗi lần khởi động), chuyển tham chiếu về bản gốc,
+        /// rồi đưa NormalizedName về đúng dạng cột tính toán + chỉ mục duy nhất như EF khai báo.
+        /// Chạy được nhiều lần (idempotent).
+        /// </summary>
+        private static async Task DeduplicateSkillsAsync(DATNContext context)
+        {
+            const string sql = @"
+SET XACT_ABORT ON;
+SET QUOTED_IDENTIFIER ON;
+SET ANSI_NULLS ON;
+BEGIN TRAN;
+
+IF OBJECT_ID('tempdb..#SkillDup') IS NOT NULL DROP TABLE #SkillDup;
+;WITH ranked AS (
+    SELECT SkillId,
+           FIRST_VALUE(SkillId) OVER (PARTITION BY UPPER(LTRIM(RTRIM([Name])))
+                                      ORDER BY IsDeleted, CreatedAt, SkillId) AS KeepId
+    FROM Skills
+)
+SELECT SkillId, KeepId INTO #SkillDup FROM ranked WHERE SkillId <> KeepId;
+
+IF EXISTS (SELECT 1 FROM #SkillDup)
+BEGIN
+    -- Tin tuyển dụng: chuyển sang kỹ năng gốc (bỏ qua nếu đã có)
+    INSERT INTO JobSkillMap (JobId, SkillId, Weight)
+    SELECT m.JobId, d.KeepId, MAX(m.Weight)
+    FROM JobSkillMap m JOIN #SkillDup d ON m.SkillId = d.SkillId
+    WHERE NOT EXISTS (SELECT 1 FROM JobSkillMap k WHERE k.JobId = m.JobId AND k.SkillId = d.KeepId)
+    GROUP BY m.JobId, d.KeepId;
+    DELETE m FROM JobSkillMap m JOIN #SkillDup d ON m.SkillId = d.SkillId;
+
+    -- Hồ sơ ứng viên: chuyển sang kỹ năng gốc (bỏ qua nếu đã có)
+    INSERT INTO CandidateSkills (CandidateId, SkillId, [Level], ProficiencyLevel, Years, YearsOfExperience)
+    SELECT c.CandidateId, d.KeepId, MAX(c.[Level]), MAX(c.ProficiencyLevel), MAX(c.Years), MAX(c.YearsOfExperience)
+    FROM CandidateSkills c JOIN #SkillDup d ON c.SkillId = d.SkillId
+    WHERE NOT EXISTS (SELECT 1 FROM CandidateSkills k WHERE k.CandidateId = c.CandidateId AND k.SkillId = d.KeepId)
+    GROUP BY c.CandidateId, d.KeepId;
+    DELETE c FROM CandidateSkills c JOIN #SkillDup d ON c.SkillId = d.SkillId;
+
+    DELETE s FROM Skills s JOIN #SkillDup d ON s.SkillId = d.SkillId;
+END
+
+-- NormalizedName: cột thường (luôn NULL) → cột tính toán như cấu hình EF
+IF COLUMNPROPERTY(OBJECT_ID('Skills'), 'NormalizedName', 'IsComputed') = 0
+BEGIN
+    IF EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID('Skills') AND name = 'UQ_Skills_NormalizedName')
+        EXEC('DROP INDEX UQ_Skills_NormalizedName ON Skills');
+    EXEC('ALTER TABLE Skills DROP COLUMN NormalizedName');
+    EXEC('ALTER TABLE Skills ADD NormalizedName AS (upper(ltrim(rtrim([Name])))) PERSISTED');
+END
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID('Skills') AND name = 'UQ_Skills_NormalizedName')
+    EXEC('CREATE UNIQUE INDEX UQ_Skills_NormalizedName ON Skills(NormalizedName)');
+
+COMMIT;";
+            try
+            {
+                await context.Database.ExecuteSqlRawAsync(sql);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[DbInitializer] DeduplicateSkills warning: {ex.Message}");
+            }
+        }
+
         private static async Task SeedSkillsAsync(DATNContext context)
         {
             var defaultSkillNames = new[]
@@ -480,9 +547,13 @@ END;
                 "May công nghiệp"
             };
 
-            var existing = await context.Skills
-                .Select(x => x.NormalizedName)
-                .ToListAsync();
+            // So khớp theo Name (không dựa vào NormalizedName: cột này từng bị NULL khiến mỗi lần khởi động lại seed trùng)
+            var existing = (await context.Skills
+                    .IgnoreQueryFilters()
+                    .Select(x => x.Name)
+                    .ToListAsync())
+                .Select(n => (n ?? string.Empty).Trim().ToUpperInvariant())
+                .ToHashSet();
 
             var now = DateTime.UtcNow;
             var missing = new List<Skill>();

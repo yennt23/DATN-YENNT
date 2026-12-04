@@ -68,13 +68,14 @@ public class AiMatchingService : IAiMatchingService
     }
 
     /// <summary>
-    /// Chấm điểm CV bằng Google Gemini AI theo khuôn Rubric ATS chuẩn hóa (Dùng kỹ thuật Document AI Native / Base64)
+    /// Chấm điểm CV bằng Google Gemini AI theo khuôn Rubric ATS chuẩn hóa.
+    /// Bảo vệ dữ liệu cá nhân (NĐ 13/2023): chỉ gửi VĂN BẢN CV đã ẩn danh, không gửi file PDF gốc.
     /// </summary>
-    public async Task<AiScoreResult> ScoreApplicationAsync(string cvFilePath, string jobDescription, string recruitmentTrack = "PROFESSIONAL")
+    public async Task<AiScoreResult> ScoreApplicationAsync(string cvFilePath, string jobDescription, string recruitmentTrack = "PROFESSIONAL", IEnumerable<string?>? knownNames = null)
     {
         try
         {
-            _logger.LogInformation("Scoring application with AI Native PDF for file: {FilePath}, Track: {Track}", cvFilePath, recruitmentTrack);
+            _logger.LogInformation("Scoring application with anonymized CV text for file: {FilePath}, Track: {Track}", cvFilePath, recruitmentTrack);
 
             // Kiểm tra file
             if (!System.IO.File.Exists(cvFilePath))
@@ -89,14 +90,27 @@ public class AiMatchingService : IAiMatchingService
                 throw new InvalidOperationException("Gemini API key not configured");
             }
 
-            // Đọc file PDF sang chuỗi Base64
+            // Trích văn bản CV trên máy chủ rồi ẩn danh hóa trước khi gửi AI
             byte[] fileBytes = await System.IO.File.ReadAllBytesAsync(cvFilePath);
-            string base64File = Convert.ToBase64String(fileBytes);
+            var cvText = DATN.Helpers.PiiMaskingHelper.ExtractPdfText(fileBytes);
+            if (cvText.Trim().Length < DATN.Helpers.PiiMaskingHelper.MinReadableTextLength)
+            {
+                // PDF scan dạng ảnh: không ẩn danh được nên không gửi cho AI
+                throw new InvalidOperationException("CV là file PDF dạng ảnh scan, không trích xuất được văn bản để ẩn danh dữ liệu cá nhân nên không gửi cho AI. Vui lòng đánh giá thủ công.");
+            }
+
+            var masked = DATN.Helpers.PiiMaskingHelper.MaskForAi(cvText, knownNames);
+            if (!masked.IsSafeForAi)
+            {
+                // Tự kiểm tra sau khi che vẫn còn dữ liệu cá nhân → không gửi AI
+                throw new InvalidOperationException("Sau khi ẩn danh vẫn phát hiện dữ liệu cá nhân (" + string.Join(", ", masked.ResidualIssues) + ") nên không gửi CV cho AI. Vui lòng đánh giá thủ công.");
+            }
+            var maskedText = masked.MaskedText.Length > 15000 ? masked.MaskedText[..15000] : masked.MaskedText;
+            _logger.LogInformation("PII masking: redacted {Count} personal fields before calling AI", masked.RedactedCount);
 
             // Tạo prompt cho AI theo khuôn ma trận tiêu chí chuẩn ATS
-            var prompt = CreateScoringPrompt(jobDescription, recruitmentTrack);
+            var prompt = CreateScoringPrompt(jobDescription, recruitmentTrack, maskedText);
 
-            // Tạo request body cho Gemini API (Sử dụng inlineData cho file PDF)
             var requestBody = new
             {
                 contents = new[]
@@ -104,15 +118,9 @@ public class AiMatchingService : IAiMatchingService
                     new
                     {
                         role = "user",
-                        parts = new object[] // Phải dùng object[] vì có 2 kiểu data khác nhau trong part
+                        parts = new object[]
                         {
-                            new { text = prompt },
-                            new { 
-                                inlineData = new {
-                                    mimeType = "application/pdf",
-                                    data = base64File
-                                }
-                            }
+                            new { text = prompt }
                         }
                     }
                 }
@@ -138,19 +146,28 @@ public class AiMatchingService : IAiMatchingService
     /// <summary>
     /// Tạo prompt cho AI theo khuôn ma trận tiêu chuẩn tuyển dụng (Evaluation Framework / Rubric Matrix)
     /// </summary>
-    private string CreateScoringPrompt(string jobDescription, string recruitmentTrack = "PROFESSIONAL")
+    private string CreateScoringPrompt(string jobDescription, string recruitmentTrack, string maskedCvText)
     {
         return $@"Bạn là Hệ thống Trí tuệ Nhân tạo Đánh giá Ứng viên ATS chuyên nghiệp.
-Nhiệm vụ của bạn là đọc và phân tích file CV (PDF) đính kèm của ứng viên, đối chiếu khắt khe và công tâm với Yêu Cầu Tuyển Dụng dưới đây:
+Nhiệm vụ của bạn là đọc và phân tích NỘI DUNG CV (đã ẩn danh) của ứng viên, đối chiếu khắt khe và công tâm với Yêu Cầu Tuyển Dụng dưới đây:
 
 **THÔNG TIN CÔNG VIỆC CẦN TUYỂN:**
 {jobDescription}
 
 **LUỒNG TUYỂN DỤNG:** {recruitmentTrack}
 
+**QUY TẮC BẢO VỆ DỮ LIỆU CÁ NHÂN (Nghị định 13/2023/NĐ-CP) - BẮT BUỘC:**
+- CV đã được che thông tin định danh, hiển thị dạng nhãn [REDACTED_...]. KHÔNG suy đoán hay khôi phục các thông tin này.
+- KHÔNG đánh giá, KHÔNG nhắc đến họ tên, giới tính, tuổi, quê quán, tình trạng hôn nhân, tôn giáo, dân tộc của ứng viên.
+
+**NỘI DUNG CV (ĐÃ ẨN DANH):**
+""""""
+{maskedCvText}
+""""""
+
 ---
 ### KHUÔN MA TRẬN ĐÁNH GIÁ CHUẨN ATS (EVALUATION RUBRIC MATRIX):
-Hãy đọc kỹ file PDF CV đính kèm và đánh giá CV theo đúng khuôn 4 tiêu chí (thang điểm 0 - 100):
+Hãy đọc kỹ nội dung CV đã ẩn danh ở trên và đánh giá CV theo đúng khuôn 4 tiêu chí (thang điểm 0 - 100):
 
 1. **Khớp Kỹ Năng Chuyên Môn / Kỹ Thuật (technicalSkills - Trọng số 40%):**
    - Đánh giá: Mức độ tương thích giữa công nghệ, thiết bị, kỹ năng thực tế trong CV với các yêu cầu kỹ thuật bắt buộc của công việc.

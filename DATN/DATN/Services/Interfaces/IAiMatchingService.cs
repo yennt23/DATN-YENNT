@@ -18,7 +18,8 @@ public interface IAiMatchingService
     /// <param name="jobDescription">Mô tả công việc</param>
     /// <param name="recruitmentTrack">Luồng tuyển dụng: 'PROFESSIONAL' hoặc 'MASS_LABOR'</param>
     /// <returns>Kết quả chấm điểm</returns>
-    Task<AiScoreResult> ScoreApplicationAsync(string cvFilePath, string jobDescription, string recruitmentTrack = "PROFESSIONAL");
+    /// <param name="knownNames">Họ tên đã biết của ứng viên (form nộp hồ sơ / CSDL) để che trong văn bản trước khi gửi AI</param>
+    Task<AiScoreResult> ScoreApplicationAsync(string cvFilePath, string jobDescription, string recruitmentTrack = "PROFESSIONAL", IEnumerable<string?>? knownNames = null);
 
     /// <summary>
     /// Tạo nội dung email bằng AI dựa trên trạng thái ứng tuyển

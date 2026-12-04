@@ -2,6 +2,7 @@ import { Component, OnInit, inject, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
+import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { ToastService } from '../../../services/toast.service';
 import { AuthService } from '../../../services/auth.service';
 import { environment } from '../../../../environments/environment';
@@ -32,7 +33,41 @@ export interface CandidateScreeningResult {
   weaknesses: string[];
   suggestedRole: string;
   isQualified: boolean;
+  /** Analyzed | Need_Manual_Review | AI_Unavailable | Forwarded */
   status: string;
+  /** true khi văn bản gửi cho AI đã được ẩn danh (không gửi file PDF gốc) */
+  isPiiMasked?: boolean;
+  /** Số trường dữ liệu cá nhân đã bị che */
+  piiRedactedCount?: number;
+  /** Đường dẫn file CV gốc lưu trên máy chủ (chỉ HR/Admin xem, không gửi AI) */
+  cvFileUrl?: string | null;
+  /** Đúng văn bản đã ẩn danh mà AI nhận được */
+  aiInputText?: string | null;
+  /** SHA-256 của nội dung gửi AI (trùng với dòng log trên máy chủ) */
+  aiInputSha256?: string | null;
+  /** Số lần che theo loại: NAME, EMAIL, PHONE, ADDRESS, DOB, CITIZEN_ID... */
+  piiRedactedByType?: Record<string, number>;
+  /** Các mục máy chủ đã tự kiểm tra lại sau khi che */
+  piiVerifiedChecks?: string[];
+  /** Dữ liệu cá nhân còn sót → CV bị chặn, không gửi AI */
+  piiResidualIssues?: string[];
+  /** Lý do chuyển đánh giá thủ công */
+  manualReviewReason?: string | null;
+  /** Điểm HR/Admin điều chỉnh khi AI đánh giá sai */
+  hrOverrideScore?: number | null;
+  /** Lý do điều chỉnh / ghi chú kiểm tra của HR */
+  hrReviewNote?: string | null;
+  /** HR đã sửa họ tên / email / SĐT */
+  contactEditedByHr?: boolean;
+}
+
+/** Bản nháp chỉnh sửa trong cửa sổ đối chiếu */
+interface ReviewDraft {
+  candidateName: string;
+  email: string;
+  phone: string;
+  overrideScore: number | null;
+  note: string;
 }
 
 @Component({
@@ -44,7 +79,14 @@ export interface CandidateScreeningResult {
 export class AiScreeningComponent implements OnInit {
   private http = inject(HttpClient);
   private toastService = inject(ToastService);
+  private sanitizer = inject(DomSanitizer);
   public authService = inject(AuthService);
+
+  // ─── Cửa sổ Xem / Đối chiếu (HR/Admin kiểm tra lại kết quả AI) ─────────
+  reviewCandidate = signal<CandidateScreeningResult | null>(null);
+  reviewTab = signal<'CV' | 'AI_INPUT'>('CV');
+  reviewDraft = signal<ReviewDraft>({ candidateName: '', email: '', phone: '', overrideScore: null, note: '' });
+  reviewCvUrl = signal<SafeResourceUrl | null>(null);
 
   // ─── KHU VỰC 1: Cấu hình Trọng số & Chiến dịch ───────────────────────────
   campaigns = signal<ActiveCampaign[]>([]);
@@ -87,9 +129,9 @@ export class AiScreeningComponent implements OnInit {
     }
 
     if (this.selectedFilter() === 'QUALIFIED') {
-      list = list.filter(r => r.matchingScore >= 70);
+      list = list.filter(r => this.finalScore(r) >= 70);
     } else if (this.selectedFilter() === 'TOP') {
-      list = list.filter(r => r.matchingScore >= 80);
+      list = list.filter(r => this.finalScore(r) >= 80);
     }
 
     return list;
@@ -270,21 +312,13 @@ export class AiScreeningComponent implements OnInit {
           }
         }, 500);
       },
-      error: () => {
-        // Fallback demo results nếu API backend chưa chạy
+      error: (err) => {
+        // Không tạo dữ liệu giả: báo lỗi để HR biết hồ sơ CHƯA được chấm
         clearInterval(progressInterval);
-        this.progressPercent.set(100);
-        this.progressStatusText.set('Hoàn tất chấm điểm!');
-
-        setTimeout(() => {
-          this.isAnalyzing.set(false);
-          const fallback = this.generateFallbackResults(files);
-          this.screeningResults.set(fallback);
-          this.toastService.success(
-            'Phân tích hoàn tất',
-            `Đã chấm điểm ${fallback.length} hồ sơ theo trọng số (${this.skillsWeight()}%-${this.experienceWeight()}%-${this.healthShiftWeight()}%).`
-          );
-        }, 600);
+        this.isAnalyzing.set(false);
+        this.progressPercent.set(0);
+        this.progressStatusText.set('');
+        this.toastService.error('Sàng lọc thất bại', this.getErrorMessage(err, 'Không kết nối được máy chủ phân tích CV. Vui lòng thử lại.'));
       }
     });
   }
@@ -299,27 +333,27 @@ export class AiScreeningComponent implements OnInit {
       candidates: [candidate],
       jobId: this.selectedJobId(),
       departmentCode: deptCode,
-      note: `Ứng viên đạt ${candidate.matchingScore} điểm AI Sàng lọc.`
+      note: `Ứng viên đạt ${this.finalScore(candidate)} điểm sau sàng lọc.`
     }).subscribe({
       next: () => {
-        candidate.status = 'Forwarded';
+        this.forwardingIds.update(set => { const n = new Set(set); n.delete(candidate.id); return n; });
+        this.updateCandidate(candidate.id, { status: 'Forwarded' });
         this.toastService.success(
           'Đã vào Hồ sơ ứng tuyển',
-          `Hồ sơ của ${candidate.candidateName} (Điểm AI: ${candidate.matchingScore}/100) đã được chuyển trực tiếp vào Hồ sơ ứng tuyển.`
+          `Hồ sơ của ${candidate.candidateName} (Điểm: ${this.finalScore(candidate)}/100) đã được chuyển vào Hồ sơ ứng tuyển.`
         );
       },
-      error: () => {
-        candidate.status = 'Forwarded';
-        this.toastService.success(
-          'Đã vào Hồ sơ ứng tuyển',
-          `Hồ sơ của ${candidate.candidateName} đã được chuyển trực tiếp vào Hồ sơ ứng tuyển.`
-        );
+      error: (err) => {
+        this.forwardingIds.update(set => { const n = new Set(set); n.delete(candidate.id); return n; });
+        this.toastService.error('Chưa chuyển được hồ sơ', this.getErrorMessage(err, 'Có lỗi khi chuyển hồ sơ. Vui lòng thử lại.'));
       }
     });
   }
 
   forwardAllTopCandidates(): void {
-    const topCandidates = this.screeningResults().filter(r => r.matchingScore >= 75 && r.status !== 'Forwarded');
+    // Hồ sơ scan / AI lỗi phải được HR xem thủ công, không chuyển hàng loạt
+    const topCandidates = this.screeningResults().filter(r =>
+      this.finalScore(r) >= 75 && r.status !== 'Forwarded' && r.status !== 'Need_Manual_Review' && r.status !== 'AI_Unavailable');
     if (topCandidates.length === 0) {
       this.toastService.info('Không có hồ sơ mới', 'Tất cả ứng viên đạt chuẩn đã được chuyển vào Hồ sơ.');
       return;
@@ -335,18 +369,15 @@ export class AiScreeningComponent implements OnInit {
       note: `Chuyển hàng loạt ${topCandidates.length} ứng viên AI Sàng lọc >= 75 điểm.`
     }).subscribe({
       next: () => {
-        topCandidates.forEach(c => c.status = 'Forwarded');
+        const ids = new Set(topCandidates.map(c => c.id));
+        this.screeningResults.update(list => list.map(r => ids.has(r.id) ? { ...r, status: 'Forwarded' } : r));
         this.toastService.success(
-          'Chuyển hàng loạt thành công 🚀',
-          `Đã chuyển ${topCandidates.length} hồ sơ đạt chuẩn (>=75đ) trực tiếp vào Hồ sơ ứng tuyển.`
+          'Chuyển hàng loạt thành công',
+          `Đã chuyển ${topCandidates.length} hồ sơ đạt chuẩn (>=75đ) vào Hồ sơ ứng tuyển.`
         );
       },
-      error: () => {
-        topCandidates.forEach(c => c.status = 'Forwarded');
-        this.toastService.success(
-          'Chuyển hàng loạt thành công 🚀',
-          `Đã chuyển ${topCandidates.length} hồ sơ đạt chuẩn (>=75đ) trực tiếp vào Hồ sơ ứng tuyển.`
-        );
+      error: (err) => {
+        this.toastService.error('Chưa chuyển được hồ sơ', this.getErrorMessage(err, 'Có lỗi khi chuyển hàng loạt. Vui lòng thử lại.'));
       }
     });
   }
@@ -361,42 +392,134 @@ export class AiScreeningComponent implements OnInit {
     }
   }
 
-  private generateFallbackResults(files: File[]): CandidateScreeningResult[] {
-    const names = [
-      'Nguyễn Văn An', 'Trần Thị Mai', 'Lê Hoàng Nam', 'Phạm Minh Tuấn',
-      'Đỗ Thanh Tùng', 'Vũ Thị Hạnh', 'Bùi Quốc Cường', 'Hoàng Thu Trang'
-    ];
+  // ─── Xem / Đối chiếu kết quả AI ─────────────────────────────────────────
+  /** Điểm cuối cùng: điểm HR điều chỉnh (nếu có), ngược lại là điểm AI */
+  finalScore(c: CandidateScreeningResult): number {
+    return c.hrOverrideScore ?? c.matchingScore;
+  }
 
-    const allSkills = [
-      'Lắp ráp SMT', 'Vận hành máy CNC', 'Kiểm tra QC', 'An toàn 5S',
-      'Lái xe nâng', 'Bảo trì cơ điện', 'Làm việc xoay ca', 'Đọc bản vẽ kỹ thuật'
-    ];
+  /** Nhãn tiếng Việt cho từng loại dữ liệu đã che */
+  private readonly piiLabels: Record<string, string> = {
+    NAME: 'Họ tên', EMAIL: 'Email', PHONE: 'SĐT', ADDRESS: 'Địa chỉ', DOB: 'Ngày sinh', DATE: 'Ngày tháng',
+    CITIZEN_ID: 'CCCD/CMND', SOCIAL_URL: 'Mạng xã hội', GENDER: 'Giới tính', MARITAL: 'Hôn nhân',
+    RELIGION: 'Tôn giáo', ETHNICITY: 'Dân tộc'
+  };
 
-    return files.map((file, idx) => {
-      const name = names[idx % names.length];
-      const sScore = Math.floor(Math.random() * 25) + 72;
-      const eScore = Math.floor(Math.random() * 25) + 68;
-      const hScore = Math.floor(Math.random() * 20) + 78;
-      const score = Math.round((sScore * this.skillsWeight() + eScore * this.experienceWeight() + hScore * this.healthShiftWeight()) / 100);
+  piiLabel(type: string): string {
+    return this.piiLabels[type] || type;
+  }
 
-      return {
-        id: `mock-${idx + 1}`,
-        candidateName: name,
-        email: `${name.toLowerCase().replace(/\s+/g, '')}@gmail.com`,
-        phone: `09${Math.floor(10000000 + Math.random() * 90000000)}`,
-        fileName: file.name,
-        matchingScore: score,
-        skillsScore: sScore,
-        experienceScore: eScore,
-        healthShiftScore: hScore,
-        extractedSkills: allSkills.sort(() => 0.5 - Math.random()).slice(0, 4),
-        summaryReview: `Ứng viên có kỹ năng tay nghề vững vàng, thị lực tốt và đáp ứng cam kết làm việc theo ca kíp nhà máy. Điểm đánh giá cao về tính kỷ luật lao động.`,
-        strengths: ['Sức khỏe loại 1', 'Kinh nghiệm thao tác chuyền nhanh', 'Ý thức 5S tốt'],
-        weaknesses: ['Cần hướng dẫn thêm về quy định an toàn đặc thù phân xưởng'],
-        suggestedRole: this.selectedCampaign()?.title || 'Công nhân sản xuất',
-        isQualified: score >= 70,
-        status: 'Analyzed'
-      };
-    }).sort((a, b) => b.matchingScore - a.matchingScore);
+  /** Danh sách [loại, số lần] để hiển thị biên bản ẩn danh */
+  piiBreakdown(c: CandidateScreeningResult): { type: string; label: string; count: number }[] {
+    return Object.entries(c.piiRedactedByType || {}).map(([type, count]) => ({ type, label: this.piiLabel(type), count }));
+  }
+
+  /** Chuỗi tóm tắt cho tooltip: "Họ tên ×1, Email ×1, SĐT ×1" */
+  piiSummary(c: CandidateScreeningResult): string {
+    return this.piiBreakdown(c).map(b => `${b.label} ×${b.count}`).join(', ');
+  }
+
+  /** Tách văn bản AI nhận thành các đoạn, đánh dấu các thẻ [REDACTED_…] để tô màu */
+  aiInputSegments(text: string | null | undefined): { text: string; redacted: boolean }[] {
+    if (!text) return [];
+    return text.split(/(\[REDACTED_[A-Z_]+\])/g).filter(t => t.length > 0)
+      .map(t => ({ text: t, redacted: /^\[REDACTED_[A-Z_]+\]$/.test(t) }));
+  }
+
+  /** Mở thẳng tab "Văn bản AI đã nhận" khi bấm vào nhãn ẩn danh */
+  openPiiEvidence(candidate: CandidateScreeningResult): void {
+    this.openReview(candidate);
+    this.reviewTab.set('AI_INPUT');
+  }
+
+  openReview(candidate: CandidateScreeningResult): void {
+    this.reviewCandidate.set(candidate);
+    this.reviewTab.set(candidate.cvFileUrl ? 'CV' : 'AI_INPUT');
+    this.reviewDraft.set({
+      candidateName: candidate.candidateName || '',
+      email: candidate.email || '',
+      phone: candidate.phone || '',
+      overrideScore: candidate.hrOverrideScore ?? null,
+      note: candidate.hrReviewNote || ''
+    });
+    this.reviewCvUrl.set(candidate.cvFileUrl
+      ? this.sanitizer.bypassSecurityTrustResourceUrl(`${candidate.cvFileUrl}#toolbar=1&view=FitH`)
+      : null);
+  }
+
+  closeReview(): void {
+    this.reviewCandidate.set(null);
+    this.reviewCvUrl.set(null);
+  }
+
+  patchDraft(patch: Partial<ReviewDraft>): void {
+    this.reviewDraft.update(d => ({ ...d, ...patch }));
+  }
+
+  /** Có thay đổi so với kết quả bóc tách / chấm điểm tự động không */
+  reviewHasChanges = computed(() => {
+    const c = this.reviewCandidate();
+    if (!c) return { contact: false, score: false };
+    const d = this.reviewDraft();
+    const contact = d.candidateName.trim() !== (c.candidateName || '').trim()
+      || d.email.trim() !== (c.email || '').trim()
+      || d.phone.trim() !== (c.phone || '').trim();
+    const score = d.overrideScore !== null && d.overrideScore !== undefined && `${d.overrideScore}` !== ''
+      && Number(d.overrideScore) !== c.matchingScore;
+    return { contact, score };
+  });
+
+  saveReview(): void {
+    const c = this.reviewCandidate();
+    if (!c) return;
+    const d = this.reviewDraft();
+    const changes = this.reviewHasChanges();
+    const hasOverride = changes.score;
+    const scoreNum = hasOverride ? Number(d.overrideScore) : null;
+
+    if (hasOverride && (!Number.isFinite(scoreNum!) || scoreNum! < 0 || scoreNum! > 100)) {
+      this.toastService.warning('Điểm không hợp lệ', 'Điểm điều chỉnh phải từ 0 đến 100.');
+      return;
+    }
+    if ((hasOverride || changes.contact || c.contactEditedByHr) && !d.note.trim()) {
+      this.toastService.warning('Thiếu lý do', 'Vui lòng ghi lý do điều chỉnh để lưu vết kiểm tra.');
+      return;
+    }
+    if (d.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email.trim())) {
+      this.toastService.warning('Email không hợp lệ', 'Vui lòng kiểm tra lại địa chỉ email.');
+      return;
+    }
+
+    const contactEdited = !!c.contactEditedByHr || changes.contact;
+    const finalScore = scoreNum ?? c.matchingScore;
+    this.updateCandidate(c.id, {
+      candidateName: d.candidateName.trim() || c.candidateName,
+      email: d.email.trim(),
+      phone: d.phone.trim(),
+      hrOverrideScore: scoreNum,
+      hrReviewNote: d.note.trim() || null,
+      contactEditedByHr: contactEdited,
+      isQualified: finalScore >= 70
+    });
+    // Sắp xếp lại theo điểm cuối cùng
+    this.screeningResults.update(list => [...list].sort((a, b) => this.finalScore(b) - this.finalScore(a)));
+    this.closeReview();
+    this.toastService.success('Đã lưu kết quả kiểm tra', 'Thông tin sẽ được ghi vào nhật ký khi chuyển hồ sơ.');
+  }
+
+  /** Bỏ điều chỉnh, quay về đúng kết quả AI */
+  resetReviewScore(): void {
+    this.patchDraft({ overrideScore: null });
+  }
+
+  private updateCandidate(id: string, patch: Partial<CandidateScreeningResult>): void {
+    this.screeningResults.update(list => list.map(r => r.id === id ? { ...r, ...patch } : r));
+    const current = this.reviewCandidate();
+    if (current?.id === id) this.reviewCandidate.set({ ...current, ...patch });
+  }
+
+  private getErrorMessage(err: any, fallback: string): string {
+    if (err?.status === 401 || err?.status === 403) return 'Bạn không có quyền sử dụng chức năng sàng lọc (chỉ HR/Admin).';
+    return err?.error?.message || fallback;
   }
 }

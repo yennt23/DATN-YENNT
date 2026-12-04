@@ -320,13 +320,16 @@ public class ApplicationService : IApplicationService
                         var existingCandidate = await _context.Candidates.FirstOrDefaultAsync(c => c.UserId == userId.Value);
                         if (existingCandidate == null)
                         {
+                            // Hồ sơ ứng viên gắn với TÀI KHOẢN → lấy tên/email theo tài khoản.
+                            // Họ tên/email/SĐT nhập trong form chỉ là thông tin liên hệ của LẦN ỨNG TUYỂN này
+                            // (lưu ở Application.ContactName/ContactEmail/ContactPhone), không đổi tên tài khoản.
                             candidate = new Entities.Candidate
                             {
                                 CandidateId = Guid.NewGuid(),
                                 UserId = userId.Value,
-                                FullName = request.FullName?.Trim() ?? user.FullName ?? "Ứng viên",
-                                Email = request.Email?.Trim() ?? user.Email ?? "",
-                                Phone = request.Phone?.Trim() ?? user.Phone ?? "",
+                                FullName = !string.IsNullOrWhiteSpace(user.FullName) ? user.FullName : (request.FullName?.Trim() ?? "Ứng viên"),
+                                Email = !string.IsNullOrWhiteSpace(user.Email) ? user.Email : (request.Email?.Trim() ?? ""),
+                                Phone = !string.IsNullOrWhiteSpace(user.Phone) ? user.Phone : (request.Phone?.Trim() ?? ""),
                                 Summary = request.Introduction?.Trim(),
                                 CreatedAt = DateTime.UtcNow
                             };
@@ -335,12 +338,14 @@ public class ApplicationService : IApplicationService
                         else
                         {
                             candidate = existingCandidate;
-                            // Cập nhật thông tin liên hệ mới nhất của ứng viên nếu có
-                            if (!string.IsNullOrWhiteSpace(request.FullName)) candidate.FullName = request.FullName.Trim();
-                            if (!string.IsNullOrWhiteSpace(request.Phone)) candidate.Phone = request.Phone.Trim();
-                            if (!string.IsNullOrWhiteSpace(request.Email)) candidate.Email = request.Email.Trim();
-                            if (!string.IsNullOrWhiteSpace(request.Introduction)) candidate.Summary = request.Introduction.Trim();
-                            candidate.UpdatedAt = DateTime.UtcNow;
+                            // KHÔNG ghi đè hồ sơ tài khoản bằng dữ liệu form ứng tuyển (có thể nộp hộ / dùng tên khác).
+                            // Chỉ bổ sung những trường hồ sơ đang trống. Muốn đổi tên tài khoản → trang "Hồ sơ của tôi".
+                            var changed = false;
+                            if (string.IsNullOrWhiteSpace(candidate.FullName) && !string.IsNullOrWhiteSpace(request.FullName)) { candidate.FullName = request.FullName.Trim(); changed = true; }
+                            if (string.IsNullOrWhiteSpace(candidate.Phone) && !string.IsNullOrWhiteSpace(request.Phone)) { candidate.Phone = request.Phone.Trim(); changed = true; }
+                            if (string.IsNullOrWhiteSpace(candidate.Email) && !string.IsNullOrWhiteSpace(request.Email)) { candidate.Email = request.Email.Trim(); changed = true; }
+                            if (string.IsNullOrWhiteSpace(candidate.Summary) && !string.IsNullOrWhiteSpace(request.Introduction)) { candidate.Summary = request.Introduction.Trim(); changed = true; }
+                            if (changed) candidate.UpdatedAt = DateTime.UtcNow;
                         }
                     }
                     else
@@ -727,7 +732,10 @@ public class ApplicationService : IApplicationService
 
             // Gọi AI chấm điểm theo khuôn chuẩn ATS
             var track = application.Job?.RecruitmentTrack ?? "PROFESSIONAL";
-            var aiResult = await scopedAiService.ScoreApplicationAsync(savedFilePath, fullJobDescription, track);
+            // Che họ tên đã biết của ứng viên trong văn bản CV trước khi gửi AI (NĐ 13/2023)
+            var aiResult = await scopedAiService.ScoreApplicationAsync(savedFilePath, fullJobDescription, track,
+                new[] { application.ContactName, application.Candidate?.FullName });
+            application.IsPiiMaskedBeforeAi = true;
 
             // Serialize breakdown thành JSON
             string? breakdownJson = null;

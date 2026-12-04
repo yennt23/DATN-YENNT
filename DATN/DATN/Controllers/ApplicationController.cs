@@ -1313,11 +1313,12 @@ public class ApplicationController : ControllerBase
         {
             var app = await _context.Applications
                 .Include(a => a.Job)
+                .Include(a => a.Candidate)
                 .Include(a => a.ResumeDocument)
                     .ThenInclude(rd => rd.File)
                 .FirstOrDefaultAsync(a => a.ApplicationId == id);
 
-            if (app == null) 
+            if (app == null)
                 return NotFound(new { success = false, message = "Không tìm thấy hồ sơ ứng tuyển." });
 
             var rawFilePath = app.ResumeDocument?.File?.LocalPath ?? app.CvFileUrl;
@@ -1340,7 +1341,10 @@ public class ApplicationController : ControllerBase
 
             var fullJobDesc = $"Job Title: {app.Job.Title}\nJob Description:\n{app.Job.Description}\nJob Requirements:\n{app.Job.Requirements}";
             var track = app.Job?.RecruitmentTrack ?? "PROFESSIONAL";
-            var aiResult = await _aiMatchingService.ScoreApplicationAsync(fullPath, fullJobDesc, track);
+            // Che họ tên đã biết của ứng viên trong văn bản CV trước khi gửi AI (NĐ 13/2023)
+            var aiResult = await _aiMatchingService.ScoreApplicationAsync(fullPath, fullJobDesc, track,
+                new[] { app.ContactName, app.Candidate?.FullName });
+            app.IsPiiMaskedBeforeAi = true;
 
             // Cập nhật hoặc lưu mới vào ApplicationAiScores
             var existingScore = await _context.ApplicationAiScores.FirstOrDefaultAsync(s => s.ApplicationId == id);
@@ -1385,6 +1389,11 @@ public class ApplicationController : ControllerBase
                     missingSkills = aiResult.MissingSkills
                 }
             });
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("ẩn danh"))
+        {
+            // PDF scan dạng ảnh: không gửi cho AI để bảo vệ dữ liệu cá nhân
+            return BadRequest(new { success = false, message = ex.Message });
         }
         catch (Exception ex)
         {

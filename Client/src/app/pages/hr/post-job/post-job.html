@@ -267,21 +267,83 @@
       <div class="col-span-1 md:col-span-2 space-y-3">
         <label class="text-sm font-medium text-[#0d121b] dark:text-gray-200">Tay Nghề/Kỹ Năng Công Việc <span
             class="text-red-500">*</span></label>
-        <div class="flex flex-wrap gap-2 p-2 rounded-lg" [class.border]="skillsError"
-          [class.border-red-500]="skillsError" [class.bg-red-50]="skillsError">
-          <!-- Hiển thị skills từ API -->
-          <button *ngFor="let skill of skills" (click)="toggleSkill(skill.skillId)"
-            [class.bg-primary]="isSkillSelected(skill.skillId)" [class.text-white]="isSkillSelected(skill.skillId)"
-            [class.bg-gray-100]="!isSkillSelected(skill.skillId)"
-            [class.dark:bg-gray-800]="!isSkillSelected(skill.skillId)"
-            [class.text-gray-600]="!isSkillSelected(skill.skillId)"
-            [class.dark:text-gray-300]="!isSkillSelected(skill.skillId)"
-            class="group flex items-center gap-1 rounded-full px-4 py-2 text-sm font-medium shadow-sm hover:bg-blue-700 hover:text-white transition-all"
-            type="button">
-            <span>{{ skill.name }}</span>
-            <span class="material-symbols-outlined text-[16px]"
-              [class.opacity-0]="!isSkillSelected(skill.skillId)">check</span>
-          </button>
+        <!-- Bộ chọn kỹ năng: tối đa 5 chip + nút "+N", popover có tìm kiếm / nhóm / cuộn / footer -->
+        <div class="relative">
+          <div class="flex flex-wrap items-center gap-2 min-h-[46px] p-2 rounded-xl border bg-white dark:bg-gray-900"
+            [class.border-gray-200]="!skillsError" [class.dark:border-gray-700]="!skillsError"
+            [class.border-red-500]="skillsError" [class.bg-red-50]="skillsError">
+            <span *ngFor="let skill of visibleSelectedSkills"
+              class="inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-sm font-semibold" [ngClass]="skillColor(skill)">
+              {{ skill.name }}
+              <button type="button" (click)="toggleSkill(skill.skillId)" class="ml-0.5 rounded-full hover:bg-black/10 leading-none" [attr.aria-label]="'Bỏ ' + skill.name">
+                <span class="material-symbols-outlined text-[15px] align-middle">close</span>
+              </button>
+            </span>
+            <button *ngIf="hiddenSelectedCount > 0" type="button" (click)="openSkillPicker()"
+              class="rounded-full border border-primary/40 bg-primary/5 px-3 py-1.5 text-sm font-bold text-primary hover:bg-primary/10">
+              +{{ hiddenSelectedCount }}
+            </button>
+            <button type="button" (click)="openSkillPicker()"
+              class="inline-flex items-center gap-1 rounded-full border border-dashed border-gray-300 dark:border-gray-600 px-3 py-1.5 text-sm font-medium text-gray-600 dark:text-gray-300 hover:border-primary hover:text-primary">
+              <span class="material-symbols-outlined text-[16px]">{{ selectedSkillIds.length ? 'edit' : 'add' }}</span>
+              {{ selectedSkillIds.length ? 'Sửa kỹ năng' : 'Chọn kỹ năng' }}
+            </button>
+          </div>
+
+          <!-- Popover -->
+          <ng-container *ngIf="skillPickerOpen">
+            <div class="fixed inset-0 z-40" (click)="closeSkillPicker()"></div>
+            <div class="absolute left-0 top-full mt-2 z-50 w-full max-w-2xl rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-2xl flex flex-col max-h-[460px]"
+              (keydown.escape)="closeSkillPicker()">
+              <!-- 1) Header cố định: tìm kiếm + nhóm -->
+              <div class="p-3 border-b border-gray-100 dark:border-gray-800 space-y-2.5">
+                <div class="relative">
+                  <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-[18px] text-gray-400">search</span>
+                  <input type="text" [(ngModel)]="skillSearch" [ngModelOptions]="{ standalone: true }" placeholder="Tìm kỹ năng..." autofocus
+                    class="w-full rounded-xl border border-gray-300 dark:border-gray-700 dark:bg-gray-800 pl-9 pr-9 py-2 text-sm focus:ring-2 focus:ring-primary focus:border-primary" />
+                  <button *ngIf="skillSearch" type="button" (click)="skillSearch = ''" class="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600" aria-label="Xóa tìm kiếm">
+                    <span class="material-symbols-outlined text-[18px]">close</span>
+                  </button>
+                </div>
+                <div class="flex flex-wrap gap-1.5">
+                  <button *ngFor="let tab of skillCategoryTabs" type="button" (click)="skillCategory = tab.key"
+                    class="rounded-lg px-2.5 py-1 text-xs font-semibold border transition-colors"
+                    [ngClass]="skillCategory === tab.key ? 'bg-gray-100 dark:bg-gray-800 border-gray-300 dark:border-gray-600 text-gray-900 dark:text-white' : 'border-transparent text-gray-500 hover:text-gray-800 dark:hover:text-gray-200'">
+                    {{ tab.label }} <span class="text-gray-400">({{ tab.count }})</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- 2) Thân cuộn, chia nhóm -->
+              <div class="flex-1 overflow-y-auto p-3 space-y-4">
+                <div *ngFor="let group of groupedSkills">
+                  <p class="text-xs font-bold uppercase tracking-wider text-gray-500 mb-2">{{ group.label }}</p>
+                  <div class="flex flex-wrap gap-2">
+                    <button *ngFor="let skill of group.skills" type="button" (click)="toggleSkill(skill.skillId)"
+                      class="inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-sm font-semibold transition-all"
+                      [ngClass]="isSkillSelected(skill.skillId) ? 'bg-primary border-primary text-white shadow-sm' : skillColor(skill) + ' hover:brightness-95'">
+                      <span *ngIf="isSkillSelected(skill.skillId)" class="material-symbols-outlined text-[15px]">check</span>
+                      {{ skill.name }}
+                    </button>
+                  </div>
+                </div>
+                <p *ngIf="groupedSkills.length === 0" class="py-8 text-center text-sm text-gray-500">Không tìm thấy kỹ năng phù hợp.</p>
+              </div>
+
+              <!-- 3) Footer cố định -->
+              <div class="flex items-center justify-between gap-3 px-4 py-3 border-t border-gray-100 dark:border-gray-800">
+                <span class="text-sm text-gray-600 dark:text-gray-300">Đã chọn:
+                  <span class="ml-1 inline-flex min-w-6 justify-center rounded-md bg-primary px-1.5 py-0.5 text-xs font-bold text-white">{{ selectedSkillIds.length }}</span>
+                </span>
+                <div class="flex items-center gap-3">
+                  <button type="button" (click)="clearAllSkills()" [disabled]="!selectedSkillIds.length"
+                    class="text-sm font-semibold text-primary hover:underline disabled:opacity-40 disabled:no-underline">Bỏ chọn tất cả</button>
+                  <button type="button" (click)="closeSkillPicker()"
+                    class="rounded-lg bg-primary px-4 py-1.5 text-sm font-bold text-white hover:bg-blue-700">Xong</button>
+                </div>
+              </div>
+            </div>
+          </ng-container>
         </div>
         <div *ngIf="skillsError" class="text-sm text-red-500 mt-1">Vui lòng chọn ít nhất 1 kỹ năng</div>
       </div>

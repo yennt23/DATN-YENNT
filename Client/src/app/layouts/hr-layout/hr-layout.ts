@@ -6,6 +6,7 @@ import { RouterOutlet, RouterLink, RouterLinkActive, Router, NavigationEnd } fro
 import { FormsModule } from '@angular/forms';
 import { filter } from 'rxjs/operators';
 import { NotificationService, NotificationDto } from '../../services/notification.service';
+import { InterviewService } from '../../services/interview.service';
 import { ToastComponent } from '../../components/toast/toast.component';
 import { ToastService } from '../../services/toast.service';
 import { AuthService } from '../../services/auth.service';
@@ -23,6 +24,7 @@ export class HrLayout implements OnInit, OnDestroy {
   public authService = inject(AuthService);
   private http = inject(HttpClient);
   private notificationService = inject(NotificationService);
+  private interviewService = inject(InterviewService);
   private toastService = inject(ToastService);
   private router = inject(Router);
   @Inject(PLATFORM_ID) private platformId: Object = inject(PLATFORM_ID);
@@ -33,7 +35,8 @@ export class HrLayout implements OnInit, OnDestroy {
   private pollingInterval: any;
 
   // Dynamic Badges Signals
-  openJobsCount = signal<number>(4);
+  /** Số đếm menu lấy từ dữ liệu thật (cùng API với trang tương ứng) */
+  openJobsCount = signal<number>(0);
   pendingApplicationsCount = signal<number>(0);
   todayInterviewsCount = signal<number>(0);
 
@@ -101,6 +104,32 @@ export class HrLayout implements OnInit, OnDestroy {
   }
 
   refreshMenuBadgeCounts(): void {
+    // 1. Chiến dịch đang mở: đếm tin có trạng thái OPEN (Trưởng phòng chỉ thấy chiến dịch phòng mình, giống trang danh sách)
+    this.http.get<any>('/api/jobs').subscribe({
+      next: (res) => {
+        let jobs: any[] = res?.data || (Array.isArray(res) ? res : []);
+        if (this.authService.isDepartmentManager()) {
+          const u = this.authService.currentUser();
+          const scoped = jobs.filter(j =>
+            (u?.departmentId && j.departmentId === u.departmentId) ||
+            (u?.departmentName && j.departmentName && j.departmentName.toLowerCase() === u.departmentName.toLowerCase()));
+          if (scoped.length > 0) jobs = scoped;
+        }
+        this.openJobsCount.set(jobs.filter(j => (j.status || '').toUpperCase() === 'OPEN').length);
+      },
+      error: () => {}
+    });
+
+    // 2. Lịch phỏng vấn: số buổi CHƯA có kết quả của người đang đăng nhập (= tab "Sắp tới", gồm cả quá hạn)
+    this.interviewService.getMyInterviews().subscribe({
+      next: (res) => {
+        const list = res?.data || [];
+        this.todayInterviewsCount.set(list.filter(i => (i.status || '').toLowerCase() !== 'completed').length);
+      },
+      error: () => {}
+    });
+
+    // 3. Hồ sơ đang xử lý (chưa tuyển / chưa loại / chưa vào kho tiềm năng)
     this.http.get<any>('/api/applications').subscribe({
       next: (res) => {
         const list: any[] = res?.data || (Array.isArray(res) ? res : []);
@@ -117,12 +146,7 @@ export class HrLayout implements OnInit, OnDestroy {
             !a.convertedEmployeeCode
           );
         }).length;
-        const interviewCount = list.filter(a => {
-          const st = (a.status || '').toUpperCase();
-          return st === 'INTERVIEW' || st === 'SCHEDULEDINTERVIEW' || st === 'INTERVIEW_SCHEDULED';
-        }).length;
         this.pendingApplicationsCount.set(activeCount);
-        this.todayInterviewsCount.set(interviewCount);
       },
       error: () => {}
     });
@@ -131,6 +155,15 @@ export class HrLayout implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     if (this.pollingInterval) {
       clearInterval(this.pollingInterval);
+    }
+  }
+
+  getBadgeTitle(key?: 'openJobs' | 'pendingApplications' | 'todayInterviews'): string {
+    switch (key) {
+      case 'openJobs': return 'Số chiến dịch đang mở (trạng thái OPEN)';
+      case 'pendingApplications': return 'Số hồ sơ đang xử lý (chưa tuyển, chưa loại, chưa vào kho tiềm năng)';
+      case 'todayInterviews': return 'Số buổi phỏng vấn của bạn chưa có kết quả (sắp tới + quá hạn)';
+      default: return '';
     }
   }
 

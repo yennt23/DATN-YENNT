@@ -157,6 +157,15 @@
           <p class="text-xs text-gray-400 mt-1">Định dạng hỗ trợ: .PDF • Dung lượng tối đa: 15MB / file</p>
         </div>
       </div>
+      <!-- Cam kết bảo vệ dữ liệu cá nhân (NĐ 13/2023/NĐ-CP) -->
+      <div class="mt-3 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 dark:bg-emerald-950/30 dark:border-emerald-900 px-3 py-2.5 text-[11px] leading-relaxed text-emerald-800 dark:text-emerald-300">
+        <span class="material-symbols-outlined text-[16px] mt-px">shield_lock</span>
+        <span>
+          File PDF gốc <b>không gửi cho AI</b>. Máy chủ tự đọc chữ trong CV, lấy họ tên / email / SĐT để HR liên hệ, rồi
+          <b>che toàn bộ dữ liệu cá nhân</b> (họ tên, email, SĐT, CCCD, ngày sinh, địa chỉ, giới tính, tôn giáo…) trước khi gửi AI chấm điểm.
+          CV dạng ảnh scan không ẩn danh được sẽ chuyển sang HR đánh giá thủ công. HR/Admin bấm <b>Xem / Đối chiếu</b> để kiểm tra lại.
+        </span>
+      </div>
     </div>
 
     <!-- Danh sách file đã chọn -->
@@ -298,8 +307,32 @@
                       {{ item.candidateName }}
                     </span>
                     <span class="text-xs text-gray-500 dark:text-slate-400">
-                      {{ item.email }} • {{ item.phone }}
+                      {{ item.email || '—' }} • {{ item.phone || '—' }}
                     </span>
+                    <!-- Trạng thái bảo vệ dữ liệu cá nhân khi gửi AI (NĐ 13/2023) -->
+                    @if (item.status === 'Need_Manual_Review') {
+                      <button type="button" (click)="openPiiEvidence(item)"
+                        class="mt-1 inline-flex w-fit items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-[10px] font-semibold text-left"
+                        [title]="item.manualReviewReason || 'Không gửi cho AI'">
+                        <span class="material-symbols-outlined text-[12px]">front_hand</span>
+                        {{ item.piiResidualIssues?.length ? 'Chưa ẩn danh hết – đã chặn, không gửi AI' : 'PDF scan – không gửi AI, cần đánh giá thủ công' }}
+                      </button>
+                    } @else if (item.isPiiMasked) {
+                      <button type="button" (click)="openPiiEvidence(item)"
+                        class="mt-1 inline-flex w-fit items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-semibold text-left"
+                        title="Bấm để xem đúng văn bản AI đã nhận và biên bản kiểm tra">
+                        <span class="material-symbols-outlined text-[12px]">shield_lock</span>
+                        Đã che {{ item.piiRedactedCount || 0 }} mục: {{ piiSummary(item) }}
+                        <span class="underline ml-0.5">Xem bằng chứng</span>
+                      </button>
+                    }
+                    @if (item.status === 'AI_Unavailable') {
+                      <span class="mt-1 inline-flex w-fit items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-semibold"
+                        title="Không gọi được Gemini, điểm hiển thị chỉ là ước lượng">
+                        <span class="material-symbols-outlined text-[12px]">warning</span>
+                        AI lỗi – điểm ước lượng, cần kiểm tra
+                      </span>
+                    }
                     <span class="text-[10px] text-gray-400 font-mono mt-0.5 flex items-center gap-1">
                       <span class="material-symbols-outlined text-[12px] text-red-500">picture_as_pdf</span>
                       <span class="truncate max-w-[180px]">{{ item.fileName }}</span>
@@ -321,10 +354,16 @@
                 <!-- Cột 4: Điểm AI Matching -->
                 <td class="py-4 px-4 text-center">
                   <div class="inline-flex flex-col items-center">
-                    <span [class]="getScoreBadgeClass(item.matchingScore)"
+                    <span [class]="getScoreBadgeClass(finalScore(item))"
                       class="px-3 py-1 rounded-xl text-base font-black font-mono border shadow-sm">
-                      {{ item.matchingScore }}/100
+                      {{ finalScore(item) }}/100
                     </span>
+                    @if (item.hrOverrideScore !== null && item.hrOverrideScore !== undefined) {
+                      <span class="mt-1 px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 border border-violet-200 text-[10px] font-semibold"
+                        [title]="'Lý do: ' + (item.hrReviewNote || '')">
+                        HR sửa (AI: {{ item.matchingScore }})
+                      </span>
+                    }
                     <div class="flex items-center gap-1 text-[10px] text-gray-400 mt-1 font-mono">
                       <span>K:{{ item.skillsScore }}</span> •
                       <span>E:{{ item.experienceScore }}</span> •
@@ -350,18 +389,26 @@
 
                 <!-- Cột 6: Thao Tác -->
                 <td class="py-4 px-4 text-right">
+                  <div class="flex flex-col items-end gap-1.5">
+                  <button (click)="openReview(item)" type="button"
+                    class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold transition-all"
+                    title="Mở CV gốc, văn bản AI đã nhận và kết quả để kiểm tra lại">
+                    <span class="material-symbols-outlined text-[16px]">fact_check</span>
+                    <span>Xem / Đối chiếu</span>
+                  </button>
                   @if (item.status === 'Forwarded') {
                     <span class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 text-xs font-bold">
                       <span class="material-symbols-outlined text-[16px]">done_all</span>
                       <span>Đã vào Hồ sơ</span>
                     </span>
                   } @else {
-                    <button (click)="forwardToManager(item)" type="button"
-                      class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/60 dark:text-indigo-300 text-xs font-bold transition-all active:scale-95">
+                    <button (click)="forwardToManager(item)" type="button" [disabled]="forwardingIds().has(item.id)"
+                      class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/60 dark:text-indigo-300 text-xs font-bold transition-all active:scale-95 disabled:opacity-50">
                       <span class="material-symbols-outlined text-[16px]">person_add</span>
-                      <span>Chuyển vào hồ sơ</span>
+                      <span>{{ forwardingIds().has(item.id) ? 'Đang chuyển...' : 'Chuyển vào hồ sơ' }}</span>
                     </button>
                   }
+                  </div>
                 </td>
 
               </tr>
@@ -370,6 +417,179 @@
         </table>
       </div>
 
+    </div>
+  }
+
+  <!-- ═══ Cửa sổ Xem / Đối chiếu: HR/Admin kiểm tra lại kết quả AI ═══ -->
+  @if (reviewCandidate(); as rc) {
+    <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-3 sm:p-6" (click)="closeReview()">
+      <div class="w-full max-w-7xl h-[92vh] bg-white dark:bg-slate-950 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden"
+        (click)="$event.stopPropagation()" role="dialog" aria-modal="true">
+
+        <!-- Header -->
+        <div class="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
+          <div class="min-w-0">
+            <h3 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <span class="material-symbols-outlined text-indigo-600">fact_check</span>
+              Đối chiếu hồ sơ: {{ rc.candidateName }}
+            </h3>
+            <p class="text-[11px] text-slate-500 truncate">{{ rc.fileName }} • Chỉ HR/Admin xem được. Mọi điều chỉnh được ghi nhật ký khi chuyển hồ sơ.</p>
+          </div>
+          <button type="button" (click)="closeReview()" class="p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500" aria-label="Đóng">
+            <span class="material-symbols-outlined">close</span>
+          </button>
+        </div>
+
+        <div class="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-5">
+          <!-- Cột trái: CV gốc / Văn bản AI nhận -->
+          <div class="lg:col-span-3 flex flex-col min-h-0 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800">
+            <div class="flex items-center gap-1 px-4 pt-3">
+              <button type="button" (click)="reviewTab.set('CV')"
+                [class]="reviewTab() === 'CV' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'"
+                class="px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1">
+                <span class="material-symbols-outlined text-[15px]">picture_as_pdf</span> CV gốc
+              </button>
+              <button type="button" (click)="reviewTab.set('AI_INPUT')"
+                [class]="reviewTab() === 'AI_INPUT' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'"
+                class="px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1">
+                <span class="material-symbols-outlined text-[15px]">shield_lock</span> Văn bản AI đã nhận (đã ẩn danh)
+              </button>
+            </div>
+            <div class="flex-1 min-h-0 p-4">
+              @if (reviewTab() === 'CV') {
+                @if (reviewCvUrl(); as url) {
+                  <iframe [src]="url" class="w-full h-full min-h-[50vh] rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50" title="CV gốc"></iframe>
+                } @else {
+                  <div class="h-full min-h-[30vh] flex flex-col items-center justify-center text-center text-sm text-slate-500 rounded-xl border border-dashed border-slate-300">
+                    <span class="material-symbols-outlined text-[32px] mb-2">draft</span>
+                    Không có bản lưu CV gốc trên máy chủ cho hồ sơ này.
+                  </div>
+                }
+              } @else {
+                <div class="h-full flex flex-col min-h-0">
+                  <!-- Biên bản ẩn danh: số liệu do máy chủ tính cho TỪNG file, không phải chữ cố định -->
+                  <div class="mb-2 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/60 dark:bg-emerald-950/20 p-3 text-[11px] text-slate-700 dark:text-slate-300 space-y-1.5">
+                    <div class="font-bold text-emerald-800 dark:text-emerald-300 flex items-center gap-1">
+                      <span class="material-symbols-outlined text-[14px]">verified_user</span>
+                      Biên bản ẩn danh của file này
+                    </div>
+                    @if (piiBreakdown(rc).length) {
+                      <div class="flex flex-wrap gap-1">
+                        @for (b of piiBreakdown(rc); track b.type) {
+                          <span class="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-emerald-200 font-semibold">{{ b.label }} ×{{ b.count }}</span>
+                        }
+                      </div>
+                    }
+                    @for (chk of rc.piiVerifiedChecks || []; track chk) {
+                      <div class="flex items-center gap-1 text-emerald-700 dark:text-emerald-400"><span class="material-symbols-outlined text-[13px]">check</span>{{ chk }}</div>
+                    }
+                    @for (iss of rc.piiResidualIssues || []; track iss) {
+                      <div class="flex items-center gap-1 text-rose-700 font-semibold"><span class="material-symbols-outlined text-[13px]">block</span>{{ iss }} → đã chặn, không gửi AI</div>
+                    }
+                    @if (rc.aiInputSha256) {
+                      <div class="text-slate-500">Mã SHA-256 nội dung gửi AI (trùng với log máy chủ): <code class="break-all">{{ rc.aiInputSha256 }}</code></div>
+                    }
+                  </div>
+                  <p class="text-[11px] text-slate-500 mb-2">
+                    Bên dưới là <b>toàn bộ</b> nội dung đã gửi cho AI; phần <span class="px-1 rounded bg-rose-100 text-rose-700 font-mono">tô đỏ</span> là chỗ dữ liệu cá nhân đã bị thay thế.
+                    Mở tab <b>CV gốc</b> để so từng dòng. Nếu thấy còn sót, ghi vào lý do kiểm tra.
+                  </p>
+                  @if (rc.aiInputText) {
+                    <pre class="flex-1 min-h-[40vh] overflow-auto whitespace-pre-wrap break-words text-xs leading-relaxed font-mono p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200">@for (seg of aiInputSegments(rc.aiInputText); track $index) {@if (seg.redacted) {<mark class="px-0.5 rounded bg-rose-100 text-rose-700 font-semibold">{{ seg.text }}</mark>} @else {<span>{{ seg.text }}</span>}}</pre>
+                  } @else {
+                    <div class="flex-1 min-h-[30vh] flex flex-col items-center justify-center text-center text-sm text-slate-500 rounded-xl border border-dashed border-slate-300 p-4">
+                      <span class="material-symbols-outlined text-[32px] mb-2">front_hand</span>
+                      @if (rc.status === 'Need_Manual_Review') {
+                        {{ rc.manualReviewReason || 'CV là PDF dạng ảnh scan' }} – nên KHÔNG có nội dung nào được gửi cho AI. HR đánh giá thủ công trên CV gốc và nhập điểm bên phải.
+                      } @else {
+                        Không có dữ liệu văn bản đã gửi AI cho hồ sơ này.
+                      }
+                    </div>
+                  }
+                </div>
+              }
+            </div>
+          </div>
+
+          <!-- Cột phải: Kết quả AI + Kiểm tra của HR -->
+          <div class="lg:col-span-2 overflow-y-auto p-4 space-y-4">
+            <!-- Kết quả AI -->
+            <section class="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5">
+              <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Kết quả AI chấm</h4>
+              <div class="flex items-center gap-3">
+                <span [class]="getScoreBadgeClass(rc.matchingScore)" class="px-3 py-1 rounded-xl text-lg font-black font-mono border">{{ rc.matchingScore }}/100</span>
+                <div class="text-[11px] text-slate-500 font-mono leading-5">
+                  Kỹ năng: {{ rc.skillsScore }} • Kinh nghiệm: {{ rc.experienceScore }} • Sức khỏe/Ca: {{ rc.healthShiftScore }}
+                </div>
+              </div>
+              @if (rc.status === 'AI_Unavailable') {
+                <p class="mt-2 text-[11px] text-rose-600 font-semibold">AI không khả dụng – điểm trên chỉ là ước lượng, cần HR chấm lại.</p>
+              }
+              <p class="mt-2 text-xs italic text-slate-700 dark:text-slate-300">"{{ rc.summaryReview }}"</p>
+              @if (rc.strengths.length) {
+                <div class="mt-2 text-[11px]"><b class="text-emerald-700">Điểm mạnh:</b> {{ rc.strengths.join('; ') }}</div>
+              }
+              @if (rc.weaknesses.length) {
+                <div class="mt-1 text-[11px]"><b class="text-amber-700">Điểm yếu:</b> {{ rc.weaknesses.join('; ') }}</div>
+              }
+              @if (rc.extractedSkills.length) {
+                <div class="mt-2 flex flex-wrap gap-1">
+                  @for (s of rc.extractedSkills; track s) {
+                    <span class="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-semibold">{{ s }}</span>
+                  }
+                </div>
+              }
+            </section>
+
+            <!-- Thông tin liên hệ (đọc trên máy chủ, không qua AI) -->
+            <section class="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-2.5">
+              <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500">Thông tin liên hệ (máy chủ tự bóc tách, không qua AI)</h4>
+              <label class="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">Họ tên
+                <input type="text" [ngModel]="reviewDraft().candidateName" (ngModelChange)="patchDraft({ candidateName: $event })"
+                  class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 dark:bg-slate-900 px-2.5 py-1.5 text-sm" />
+              </label>
+              <label class="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">Email
+                <input type="email" [ngModel]="reviewDraft().email" (ngModelChange)="patchDraft({ email: $event })"
+                  class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 dark:bg-slate-900 px-2.5 py-1.5 text-sm" />
+              </label>
+              <label class="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">Số điện thoại
+                <input type="tel" [ngModel]="reviewDraft().phone" (ngModelChange)="patchDraft({ phone: $event })"
+                  class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 dark:bg-slate-900 px-2.5 py-1.5 text-sm" />
+              </label>
+            </section>
+
+            <!-- Điều chỉnh của HR -->
+            <section class="rounded-xl border border-violet-200 dark:border-violet-900 bg-violet-50/40 dark:bg-violet-950/20 p-3.5 space-y-2.5">
+              <h4 class="text-xs font-bold uppercase tracking-wider text-violet-700 dark:text-violet-300">Kiểm tra của HR / Admin</h4>
+              <label class="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">Điểm điều chỉnh (0–100, để trống = giữ điểm AI)
+                <div class="mt-1 flex items-center gap-2">
+                  <input type="number" min="0" max="100" [ngModel]="reviewDraft().overrideScore" (ngModelChange)="patchDraft({ overrideScore: $event === '' ? null : $event })"
+                    class="w-28 rounded-lg border border-slate-300 dark:border-slate-700 dark:bg-slate-900 px-2.5 py-1.5 text-sm font-mono" />
+                  @if (reviewDraft().overrideScore !== null) {
+                    <button type="button" (click)="resetReviewScore()" class="text-[11px] text-slate-500 hover:underline">Giữ điểm AI</button>
+                  }
+                </div>
+              </label>
+              <label class="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                Lý do / ghi chú kiểm tra
+                @if (reviewHasChanges().score || reviewHasChanges().contact || rc.contactEditedByHr) { <span class="text-rose-600">*</span> }
+                <textarea rows="3" [ngModel]="reviewDraft().note" (ngModelChange)="patchDraft({ note: $event })"
+                  placeholder="VD: AI bỏ sót chứng chỉ vận hành xe nâng ở trang 2; sửa SĐT bị đọc nhầm..."
+                  class="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 dark:bg-slate-900 px-2.5 py-1.5 text-sm"></textarea>
+              </label>
+              <p class="text-[10px] text-slate-500">Điểm AI gốc vẫn được lưu song song với điểm HR, kèm người duyệt và thời gian để đối chiếu về sau.</p>
+            </section>
+          </div>
+        </div>
+
+        <!-- Footer -->
+        <div class="flex items-center justify-end gap-2 px-5 py-3 border-t border-slate-200 dark:border-slate-800">
+          <button type="button" (click)="closeReview()" class="px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800">Đóng</button>
+          <button type="button" (click)="saveReview()" class="px-4 py-2 rounded-xl text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white flex items-center gap-1.5">
+            <span class="material-symbols-outlined text-[16px]">save</span> Lưu kết quả kiểm tra
+          </button>
+        </div>
+      </div>
     </div>
   }
 

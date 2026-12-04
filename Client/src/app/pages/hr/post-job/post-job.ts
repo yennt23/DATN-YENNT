@@ -51,6 +51,32 @@ export class PostJob implements OnInit {
 
   selectedSkillIds: string[] = [];
   selectedProvinceCode = 0;
+
+  // ─── Bộ chọn kỹ năng (popover: tìm kiếm + nhóm + cuộn + footer) ─────────
+  /** Số chip kỹ năng đã chọn hiển thị trực tiếp, phần còn lại gom vào nút "+N" */
+  readonly maxVisibleSkills = 5;
+  skillPickerOpen = false;
+  skillSearch = '';
+  skillCategory = 'ALL';
+  /** id bất kỳ (kể cả bản trùng cũ) → id kỹ năng gốc cùng tên */
+  private canonicalSkillId = new Map<string, string>();
+
+  /** Nhóm kỹ năng theo từ khóa (bảng Skills chưa có cột phân loại) */
+  readonly skillCategories: { key: string; label: string; color: string; keywords: string[] }[] = [
+    { key: 'PRODUCTION', label: 'Sản xuất & Lắp ráp', color: 'bg-blue-50 text-blue-700 border-blue-200',
+      keywords: ['lắp ráp', 'chuyền', 'đóng gói', 'may ', 'may công', 'hàn', 'vận hành', 'cnc', 'smt', 'tiện', 'phay'] },
+    { key: 'QUALITY', label: 'Chất lượng & An toàn', color: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      keywords: ['chất lượng', 'qa', 'qc', '5s', 'kaizen', 'an toàn', 'hse', 'iso'] },
+    { key: 'TECH', label: 'Kỹ thuật & Bảo trì', color: 'bg-amber-50 text-amber-700 border-amber-200',
+      keywords: ['bảo trì', 'cơ điện', 'bản vẽ', 'plc', 'điện', 'khí nén', 'cơ khí'] },
+    { key: 'LOGISTICS', label: 'Kho vận', color: 'bg-orange-50 text-orange-700 border-orange-200',
+      keywords: ['kho', 'xe nâng', 'logistics', 'vận chuyển'] },
+    { key: 'SHIFT', label: 'Ca kíp & Thái độ', color: 'bg-purple-50 text-purple-700 border-purple-200',
+      keywords: [' ca ', 'tăng ca', 'xoay ca', 'kỷ luật'] },
+    { key: 'IT', label: 'CNTT & Văn phòng', color: 'bg-sky-50 text-sky-700 border-sky-200',
+      keywords: ['.net', 'c#', 'angular', 'typescript', 'sql', 'docker', 'api', 'entity framework', 'java', 'excel', 'tin học', ' ai '] },
+  ];
+  private readonly otherCategory = { key: 'OTHER', label: 'Khác', color: 'bg-slate-100 text-slate-700 border-slate-200', keywords: [] as string[] };
   isSubmitting = false;
   isGeneratingJd = false;
   skillsError = false;
@@ -183,7 +209,8 @@ export class PostJob implements OnInit {
 
         // Set selected skills
         if (job.skillIds) {
-          this.selectedSkillIds = job.skillIds;
+          this.selectedSkillIds = [...job.skillIds];
+          this.normalizeSelectedSkills();
         }
 
         // Try to parse location: "WardName, ProvinceName"
@@ -239,7 +266,8 @@ export class PostJob implements OnInit {
           this.ngZone.run(() => {
             this.jobTypes = result.jobTypes;
             this.departments = result.departments;
-            this.skills = result.skills;
+            this.skills = this.dedupeSkills(result.skills);
+            this.normalizeSelectedSkills();
             this.provinces$.next(result.provinces);
             this.cdr.detectChanges();
           });
@@ -282,6 +310,90 @@ export class PostJob implements OnInit {
    */
   isSkillSelected(skillId: string): boolean {
     return this.selectedSkillIds.includes(skillId);
+  }
+
+  // ─── Bộ chọn kỹ năng ─────────────────────────────────────────────────────
+  /** Gộp kỹ năng trùng tên (dữ liệu cũ bị seed lặp), sắp xếp theo tên */
+  private dedupeSkills(list: Skill[]): Skill[] {
+    const byName = new Map<string, Skill>();
+    this.canonicalSkillId.clear();
+    for (const s of list || []) {
+      const key = (s.name || '').trim().toLocaleLowerCase('vi');
+      if (!key) continue;
+      const keep = byName.get(key) ?? s;
+      if (!byName.has(key)) byName.set(key, s);
+      this.canonicalSkillId.set(s.skillId, keep.skillId);
+    }
+    return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+  }
+
+  /** Đổi id bản trùng cũ sang id gốc, bỏ id lặp */
+  private normalizeSelectedSkills(): void {
+    if (!this.canonicalSkillId.size) return;
+    this.selectedSkillIds = [...new Set(this.selectedSkillIds.map(id => this.canonicalSkillId.get(id) ?? id))];
+  }
+
+  private categoryOf(skill: Skill) {
+    const name = ` ${skill.name.toLocaleLowerCase('vi')} `;
+    return this.skillCategories.find(c => c.keywords.some(k => name.includes(k))) ?? this.otherCategory;
+  }
+
+  skillColor(skill: Skill): string {
+    return this.categoryOf(skill).color;
+  }
+
+  get selectedSkills(): Skill[] {
+    return this.selectedSkillIds
+      .map(id => this.skills.find(s => s.skillId === id))
+      .filter((s): s is Skill => !!s);
+  }
+
+  get visibleSelectedSkills(): Skill[] {
+    return this.selectedSkills.slice(0, this.maxVisibleSkills);
+  }
+
+  get hiddenSelectedCount(): number {
+    return Math.max(0, this.selectedSkills.length - this.maxVisibleSkills);
+  }
+
+  private matchesSearch(skill: Skill): boolean {
+    const q = this.skillSearch.trim().toLocaleLowerCase('vi');
+    return !q || skill.name.toLocaleLowerCase('vi').includes(q);
+  }
+
+  /** Các tab nhóm kèm số lượng (theo từ khóa tìm kiếm hiện tại) */
+  get skillCategoryTabs(): { key: string; label: string; count: number }[] {
+    const matched = this.skills.filter(s => this.matchesSearch(s));
+    const tabs = [{ key: 'ALL', label: 'Tất cả', count: matched.length }];
+    for (const c of [...this.skillCategories, this.otherCategory]) {
+      const count = matched.filter(s => this.categoryOf(s).key === c.key).length;
+      if (count > 0) tabs.push({ key: c.key, label: c.label, count });
+    }
+    return tabs;
+  }
+
+  /** Danh sách kỹ năng trong popover, chia nhóm */
+  get groupedSkills(): { key: string; label: string; skills: Skill[] }[] {
+    return [...this.skillCategories, this.otherCategory]
+      .filter(c => this.skillCategory === 'ALL' || this.skillCategory === c.key)
+      .map(c => ({ key: c.key, label: c.label, skills: this.skills.filter(s => this.categoryOf(s).key === c.key && this.matchesSearch(s)) }))
+      .filter(g => g.skills.length > 0);
+  }
+
+  openSkillPicker(): void {
+    this.skillPickerOpen = true;
+    this.skillSearch = '';
+    this.skillCategory = 'ALL';
+  }
+
+  closeSkillPicker(): void {
+    this.skillPickerOpen = false;
+    this.skillsError = this.selectedSkillIds.length === 0;
+  }
+
+  clearAllSkills(): void {
+    this.selectedSkillIds = [];
+    this.skillsError = true;
   }
 
   /**
@@ -360,7 +472,7 @@ export class PostJob implements OnInit {
       experienceLevel: formValue.experienceLevel,
       seniorityLevel: formValue.seniorityLevel,
       deadline: formValue.deadline ? `${formValue.deadline}T12:00:00Z` : undefined,
-      skillIds: this.selectedSkillIds,
+      skillIds: [...new Set(this.selectedSkillIds)],
       createCampaignQr: formValue.createCampaignQr !== false,
       requireNightShift: !!formValue.requireNightShift,
       requisitionNote: formValue.requisitionNote || '',

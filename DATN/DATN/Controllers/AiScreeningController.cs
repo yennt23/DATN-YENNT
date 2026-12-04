@@ -7,8 +7,20 @@ namespace DATN.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
+[Authorize] // Sàng lọc CV chứa dữ liệu cá nhân → chỉ người đăng nhập, và chỉ HR/Admin (kiểm tra bên dưới)
 public class AiScreeningController : ControllerBase
 {
+    /// <summary>Chỉ ADMIN, HR hoặc nhân viên thuộc phòng Nhân sự (HR_TEAM) được dùng chức năng sàng lọc</summary>
+    private bool CanUseScreening()
+    {
+        var roles = User.FindAll(System.Security.Claims.ClaimTypes.Role).Select(r => r.Value.ToUpperInvariant()).ToList();
+        if (roles.Contains("ADMIN") || roles.Contains("HR") || roles.Contains("HR_TEAM")) return true;
+        return string.Equals(User.FindFirst("DepartmentCode")?.Value, "HR_TEAM", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private IActionResult ForbiddenResult() =>
+        StatusCode(403, new { success = false, message = "Chỉ HR/Admin được phép sàng lọc và xem hồ sơ ứng viên." });
+
     private readonly IAiScreeningService _aiScreeningService;
     private readonly ILogger<AiScreeningController> _logger;
 
@@ -26,6 +38,7 @@ public class AiScreeningController : ControllerBase
     [HttpGet("campaigns")]
     public async Task<IActionResult> GetCampaigns()
     {
+        if (!CanUseScreening()) return ForbiddenResult();
         try
         {
             var campaigns = await _aiScreeningService.GetActiveCampaignsAsync();
@@ -50,6 +63,7 @@ public class AiScreeningController : ControllerBase
         [FromForm] int experienceWeight = 30,
         [FromForm] int healthShiftWeight = 30)
     {
+        if (!CanUseScreening()) return ForbiddenResult();
         if (files == null || !files.Any())
         {
             return BadRequest(new { success = false, message = "Vui lòng chọn ít nhất 1 file CV định dạng PDF." });
@@ -93,10 +107,28 @@ public class AiScreeningController : ControllerBase
     [HttpPost("forward-to-manager")]
     public async Task<IActionResult> ForwardToManager([FromBody] ForwardToManagerRequestDto request)
     {
+        if (!CanUseScreening()) return ForbiddenResult();
         if (request == null || (!request.CandidateIds.Any() && (request.Candidates == null || !request.Candidates.Any())))
         {
             return BadRequest(new { success = false, message = "Danh sách ứng viên không được để trống." });
         }
+
+        // HR sửa điểm AI hoặc sửa thông tin bóc tách thì bắt buộc ghi lý do (phục vụ kiểm tra lại sau này)
+        var missingReason = request.Candidates?.FirstOrDefault(c =>
+            ((c.HrOverrideScore.HasValue && c.HrOverrideScore.Value != c.MatchingScore) || c.ContactEditedByHr)
+            && string.IsNullOrWhiteSpace(c.HrReviewNote));
+        if (missingReason != null)
+        {
+            return BadRequest(new { success = false, message = $"Hồ sơ \"{missingReason.FileName}\" đã được điều chỉnh nhưng chưa nhập lý do." });
+        }
+        if (request.Candidates?.Any(c => c.HrOverrideScore is < 0 or > 100) == true)
+        {
+            return BadRequest(new { success = false, message = "Điểm điều chỉnh phải nằm trong khoảng 0–100." });
+        }
+
+        var userIdClaim = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+                          ?? User.FindFirst("sub")?.Value;
+        request.ReviewedBy = Guid.TryParse(userIdClaim, out var reviewerId) ? reviewerId : null;
 
         try
         {
