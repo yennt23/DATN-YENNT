@@ -319,8 +319,87 @@ export class ApplicationsManagementComponent implements OnInit {
 
   selectedCount = computed(() => this.selectedIds().size);
   selectableVisibleCount = computed(() => {
-    return this.filteredApplications().filter(a => this.canSelectForBatch(a)).length;
+    return this.paginatedApplications().filter(a => this.canSelectForBatch(a)).length;
   });
+
+  // ── Phân trang danh sách Hồ sơ ứng tuyển ──
+  currentPage = signal<number>(1);
+  pageSize = signal<number>(10);
+  readonly pageSizeOptions = [5, 10, 20, 50];
+
+  totalFilteredCount = computed(() => this.filteredApplications().length);
+  totalPages = computed(() => Math.max(1, Math.ceil(this.totalFilteredCount() / this.pageSize())));
+  safeCurrentPage = computed(() => Math.min(Math.max(1, this.currentPage()), this.totalPages()));
+
+  paginatedApplications = computed(() => {
+    const page = this.safeCurrentPage();
+    const size = this.pageSize();
+    const start = (page - 1) * size;
+    return this.filteredApplications().slice(start, start + size);
+  });
+
+  paginationStart = computed(() => {
+    const total = this.totalFilteredCount();
+    if (total === 0) return 0;
+    return (this.safeCurrentPage() - 1) * this.pageSize() + 1;
+  });
+
+  paginationEnd = computed(() => {
+    return Math.min(this.safeCurrentPage() * this.pageSize(), this.totalFilteredCount());
+  });
+
+  visiblePageNumbers = computed<Array<number | '...'>>(() => {
+    const total = this.totalPages();
+    const current = this.safeCurrentPage();
+    if (total <= 7) {
+      return Array.from({ length: total }, (_, i) => i + 1);
+    }
+    const pages: Array<number | '...'> = [1];
+    if (current > 3) pages.push('...');
+    const start = Math.max(2, current - 1);
+    const end = Math.min(total - 1, current + 1);
+    for (let p = start; p <= end; p++) pages.push(p);
+    if (current < total - 2) pages.push('...');
+    pages.push(total);
+    return pages;
+  });
+
+  goToPage(page: number | '...'): void {
+    if (page === '...' || page < 1 || page > this.totalPages()) return;
+    this.currentPage.set(page);
+  }
+
+  prevPage(): void {
+    if (this.safeCurrentPage() > 1) {
+      this.currentPage.set(this.safeCurrentPage() - 1);
+    }
+  }
+
+  nextPage(): void {
+    if (this.safeCurrentPage() < this.totalPages()) {
+      this.currentPage.set(this.safeCurrentPage() + 1);
+    }
+  }
+
+  onPageSizeChange(size: number): void {
+    this.pageSize.set(Number(size) || 10);
+    this.currentPage.set(1);
+  }
+
+  onSearchKeywordChange(value: string): void {
+    this.searchKeyword.set(value);
+    this.currentPage.set(1);
+  }
+
+  onJobFilterChange(value: string): void {
+    this.selectedJobId.set(value);
+    this.currentPage.set(1);
+  }
+
+  onDepartmentFilterChange(value: string): void {
+    this.selectedDepartment.set(value);
+    this.currentPage.set(1);
+  }
 
   ngOnInit(): void {
     const routeJobId = this.route.snapshot.paramMap.get('jobId');
@@ -926,6 +1005,7 @@ export class ApplicationsManagementComponent implements OnInit {
   // ── Quick Actions & Selection ──────────────────────────────────────────
   setTab(tab: QuickTabType): void {
     this.activeTab.set(tab);
+    this.currentPage.set(1);
     this.selectedIds.set(new Set());
   }
 
@@ -963,8 +1043,8 @@ export class ApplicationsManagementComponent implements OnInit {
       this.selectedIds.set(new Set());
       return;
     }
-    // Chỉ chọn các ứng viên CHƯA xếp lịch và đủ điều kiện
-    const eligibleIds = this.filteredApplications()
+    // Chỉ chọn các ứng viên CHƯA xếp lịch và đủ điều kiện trên trang hiện tại
+    const eligibleIds = this.paginatedApplications()
       .filter(a => this.canSelectForBatch(a))
       .map(a => a.applicationId);
     this.selectedIds.set(new Set(eligibleIds));

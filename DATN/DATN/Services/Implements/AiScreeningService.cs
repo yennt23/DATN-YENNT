@@ -512,22 +512,37 @@ BẮT BUỘC trả về duy nhất một chuỗi JSON thuần tuý (JSON object,
             return true;
         }
 
-        var defaultStage = await _dbContext.PipelineStages.FirstOrDefaultAsync(s => s.Code == "APPLIED" || s.Code == "NEW") 
-                           ?? await _dbContext.PipelineStages.FirstOrDefaultAsync();
+        var defaultStage = await _dbContext.PipelineStages.OrderBy(s => s.SortOrder)
+                               .FirstOrDefaultAsync(s => s.Code == "APPLIED" || s.Code == "NEW")
+                           ?? await _dbContext.PipelineStages.OrderBy(s => s.SortOrder).FirstOrDefaultAsync();
+
+        if (defaultStage == null)
+        {
+            throw new InvalidOperationException("Không tìm thấy PipelineStage trong hệ thống để chuyển hồ sơ.");
+        }
+
+        int savedCount = 0;
+        var failedNames = new List<string>();
 
         foreach (var cDto in request.Candidates)
         {
             try
             {
+                var trimmedName = string.IsNullOrWhiteSpace(cDto.CandidateName) ? "Ứng viên" : cDto.CandidateName.Trim();
+                var trimmedEmail = cDto.Email?.Trim() ?? "";
+                var trimmedPhone = cDto.Phone?.Trim() ?? "";
+
                 // Tìm hoặc tạo Candidate
                 Entities.Candidate? candidate = null;
-                if (!string.IsNullOrWhiteSpace(cDto.Email))
+                if (!string.IsNullOrWhiteSpace(trimmedEmail))
                 {
-                    candidate = await _dbContext.Candidates.FirstOrDefaultAsync(c => c.Email == cDto.Email.Trim());
+                    var normEmail = trimmedEmail.ToUpperInvariant();
+                    candidate = await _dbContext.Candidates
+                        .FirstOrDefaultAsync(c => c.NormalizedEmail == normEmail || c.Email == trimmedEmail);
                 }
-                if (candidate == null && !string.IsNullOrWhiteSpace(cDto.Phone))
+                if (candidate == null && !string.IsNullOrWhiteSpace(trimmedPhone))
                 {
-                    candidate = await _dbContext.Candidates.FirstOrDefaultAsync(c => c.Phone == cDto.Phone.Trim());
+                    candidate = await _dbContext.Candidates.FirstOrDefaultAsync(c => c.Phone == trimmedPhone);
                 }
 
                 if (candidate == null)
@@ -535,10 +550,10 @@ BẮT BUỘC trả về duy nhất một chuỗi JSON thuần tuý (JSON object,
                     candidate = new Entities.Candidate
                     {
                         CandidateId = Guid.NewGuid(),
-                        FullName = string.IsNullOrWhiteSpace(cDto.CandidateName) ? "Ứng viên" : cDto.CandidateName.Trim(),
-                        Email = string.IsNullOrWhiteSpace(cDto.Email) ? $"{Guid.NewGuid():N}@candidate.local" : cDto.Email.Trim(),
-                        NormalizedEmail = string.IsNullOrWhiteSpace(cDto.Email) ? null : cDto.Email.Trim().ToUpperInvariant(),
-                        Phone = cDto.Phone?.Trim() ?? "",
+                        FullName = trimmedName,
+                        Email = string.IsNullOrWhiteSpace(trimmedEmail) ? $"{Guid.NewGuid():N}@candidate.local" : trimmedEmail,
+                        NormalizedEmail = string.IsNullOrWhiteSpace(trimmedEmail) ? null : trimmedEmail.ToUpperInvariant(),
+                        Phone = trimmedPhone,
                         Headline = cDto.SuggestedRole ?? "Ứng viên nhà máy",
                         Summary = cDto.SummaryReview,
                         Source = "AI_SCREENING",
@@ -548,9 +563,15 @@ BẮT BUỘC trả về duy nhất một chuỗi JSON thuần tuý (JSON object,
                     await _dbContext.SaveChangesAsync();
                 }
 
-                // Kiểm tra Application cho Job này
+                // Kiểm tra Application cùng Job & cùng ứng viên (chỉ cập nhật đè nếu cùng tên ứng viên; nếu khác tên thì tạo hồ sơ mới để không ghi đè mất hồ sơ cũ)
                 var existingApp = await _dbContext.Applications
-                    .FirstOrDefaultAsync(a => a.JobId == request.JobId && a.CandidateId == candidate.CandidateId);
+                    .Where(a => a.JobId == request.JobId && a.CandidateId == candidate.CandidateId)
+                    .OrderByDescending(a => a.AppliedAt)
+                    .FirstOrDefaultAsync();
+
+                var isSameCandidateName = existingApp != null &&
+                    !string.IsNullOrWhiteSpace(existingApp.ContactName) &&
+                    string.Equals(existingApp.ContactName.Trim(), trimmedName, StringComparison.OrdinalIgnoreCase);
 
                 // Điểm cuối cùng: HR/Admin điều chỉnh (nếu có) ưu tiên hơn điểm AI
                 var isOverridden = cDto.HrOverrideScore.HasValue && cDto.HrOverrideScore.Value != cDto.MatchingScore;
@@ -559,10 +580,14 @@ BẮT BUỘC trả về duy nhất một chuỗi JSON thuần tuý (JSON object,
                 var isScanned = cDto.Status == "Need_Manual_Review";
 
                 Guid appId;
-                if (existingApp != null)
+                if (existingApp != null && isSameCandidateName)
                 {
                     appId = existingApp.ApplicationId;
                     existingApp.Status = "ACTIVE";
+                    existingApp.IsInTalentPool = false;
+                    existingApp.Source = "AI_SCREENING";
+                    existingApp.ApplicationSource = "PDF_UPLOAD";
+                    existingApp.ScoringMethod = isScanned ? "MANUAL" : "GEMINI_AI";
                     existingApp.IsPiiMaskedBeforeAi = cDto.IsPiiMasked;
                     existingApp.IsScannedOrUnparseablePdf = isScanned;
                     if (isOverridden)
@@ -570,16 +595,20 @@ BẮT BUỘC trả về duy nhất một chuỗi JSON thuần tuý (JSON object,
                         existingApp.IsAiOverriddenByHuman = true;
                         existingApp.AiOverrideReason = cDto.HrReviewNote?.Trim();
                     }
-                    if (string.IsNullOrWhiteSpace(existingApp.CvFileUrl) && safeCvUrl != null)
+                    if (safeCvUrl != null)
                         existingApp.CvFileUrl = safeCvUrl;
+                    existingApp.RawResumeText = cDto.SummaryReview;
                     existingApp.AiAnalysisSummary = cDto.SummaryReview;
+                    existingApp.AppliedAt = DateTime.UtcNow;
                     existingApp.LastStageChangedAt = DateTime.UtcNow;
-                    if (string.IsNullOrWhiteSpace(existingApp.ContactName) && !string.IsNullOrWhiteSpace(cDto.CandidateName))
-                        existingApp.ContactName = cDto.CandidateName;
-                    if (string.IsNullOrWhiteSpace(existingApp.ContactEmail) && !string.IsNullOrWhiteSpace(cDto.Email))
-                        existingApp.ContactEmail = cDto.Email;
-                    if (string.IsNullOrWhiteSpace(existingApp.ContactPhone) && !string.IsNullOrWhiteSpace(cDto.Phone))
-                        existingApp.ContactPhone = cDto.Phone;
+                    existingApp.ContactName = trimmedName;
+                    if (!string.IsNullOrWhiteSpace(trimmedEmail))
+                        existingApp.ContactEmail = trimmedEmail;
+                    if (!string.IsNullOrWhiteSpace(trimmedPhone))
+                    {
+                        existingApp.ContactPhone = trimmedPhone;
+                        existingApp.PhoneNormalized = trimmedPhone;
+                    }
                 }
                 else
                 {
@@ -589,14 +618,16 @@ BẮT BUỘC trả về duy nhất một chuỗi JSON thuần tuý (JSON object,
                         ApplicationId = appId,
                         JobId = request.JobId,
                         CandidateId = candidate.CandidateId,
-                        CurrentStageId = defaultStage?.StageId ?? Guid.NewGuid(),
+                        CurrentStageId = defaultStage.StageId,
                         AppliedAt = DateTime.UtcNow,
                         LastStageChangedAt = DateTime.UtcNow,
                         Source = "AI_SCREENING",
                         Status = "ACTIVE",
-                        ContactName = string.IsNullOrWhiteSpace(cDto.CandidateName) ? candidate.FullName : cDto.CandidateName.Trim(),
-                        ContactEmail = string.IsNullOrWhiteSpace(cDto.Email) ? candidate.Email : cDto.Email.Trim(),
-                        ContactPhone = string.IsNullOrWhiteSpace(cDto.Phone) ? candidate.Phone : cDto.Phone.Trim(),
+                        IsInTalentPool = false,
+                        ContactName = trimmedName,
+                        ContactEmail = string.IsNullOrWhiteSpace(trimmedEmail) ? candidate.Email : trimmedEmail,
+                        ContactPhone = string.IsNullOrWhiteSpace(trimmedPhone) ? candidate.Phone : trimmedPhone,
+                        PhoneNormalized = string.IsNullOrWhiteSpace(trimmedPhone) ? candidate.Phone : trimmedPhone,
                         ApplicationSource = "PDF_UPLOAD",
                         ScoringMethod = isScanned ? "MANUAL" : "GEMINI_AI",
                         RawResumeText = cDto.SummaryReview,
@@ -608,6 +639,15 @@ BẮT BUỘC trả về duy nhất một chuỗi JSON thuần tuý (JSON object,
                         AiOverrideReason = isOverridden ? cDto.HrReviewNote?.Trim() : null
                     };
                     _dbContext.Applications.Add(newApp);
+                }
+
+                // Xóa điểm cũ (nếu cập nhật lại hồ sơ) trước khi lưu điểm mới
+                var oldScores = await _dbContext.ApplicationAiScores
+                    .Where(s => s.ApplicationId == appId)
+                    .ToListAsync();
+                if (oldScores.Count > 0)
+                {
+                    _dbContext.ApplicationAiScores.RemoveRange(oldScores);
                 }
 
                 // Lưu điểm AI vào ApplicationAiScores
@@ -644,11 +684,18 @@ BẮT BUỘC trả về duy nhất một chuỗi JSON thuần tuý (JSON object,
                 });
 
                 await _dbContext.SaveChangesAsync();
+                savedCount++;
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Lỗi khi lưu Application cho ứng viên {Name} ({Email})", cDto.CandidateName, cDto.Email);
+                _logger.LogError(ex, "Lỗi khi lưu Application cho hồ sơ sàng lọc {FileName}", cDto.FileName);
+                failedNames.Add(cDto.CandidateName ?? cDto.FileName);
             }
+        }
+
+        if (savedCount == 0 && failedNames.Count > 0)
+        {
+            throw new InvalidOperationException($"Không thể lưu hồ sơ vào danh sách ứng tuyển ({string.Join(", ", failedNames)}).");
         }
 
         return true;
