@@ -225,14 +225,26 @@ CHỈ trả về JSON array thuần (không markdown):
             {
                 contents = new[] { new { role = "user", parts = new[] { new { text = prompt } } } }
             };
-            var jsonContent = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
-            var apiUrl = DATN.Services.Implements.GeminiApiKeyProvider.BuildGenerateContentUrl(apiKey, "gemini-2.5-flash");
-
-            var response = await httpClient.PostAsync(apiUrl, jsonContent);
-            if (!response.IsSuccessStatusCode)
+            var serializedPayload = JsonSerializer.Serialize(payload);
+            HttpResponseMessage? response = null;
+            foreach (var modelName in _apiKeyProvider.GetModelsToTry())
             {
-                var err = await response.Content.ReadAsStringAsync();
-                _logger.LogError("[AI Questions] Gemini error {Status}: {Body}", response.StatusCode, err);
+                using var jsonContent = new StringContent(serializedPayload, Encoding.UTF8, "application/json");
+                var apiUrl = DATN.Services.Implements.GeminiApiKeyProvider.BuildGenerateContentUrl(apiKey, modelName);
+                response = await httpClient.PostAsync(apiUrl, jsonContent);
+                if (response.IsSuccessStatusCode)
+                {
+                    _apiKeyProvider.ReportSuccess(apiKey);
+                    break;
+                }
+                if (response.StatusCode == System.Net.HttpStatusCode.NotFound) continue;
+                break;
+            }
+            if (response == null || !response.IsSuccessStatusCode)
+            {
+                var err = response != null ? await response.Content.ReadAsStringAsync() : "No response";
+                _apiKeyProvider.ReportFailure(apiKey, err);
+                _logger.LogError("[AI Questions] Gemini error {Status}: {Body}", response?.StatusCode, err);
                 return StatusCode(502, new { message = "Gemini AI tạm thời không khả dụng." });
             }
 

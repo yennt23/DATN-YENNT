@@ -30,7 +30,7 @@ public sealed class GeminiCvScreeningService
 
     private const int BatchSize = 5;
     private const int MaxRetryPerBatch = 3;
-    private const string GeminiModel = "gemini-2.5-flash";
+    private const string GeminiModel = "gemini-3.5-flash-lite";
     private const string GeminiApiBase =
         "https://generativelanguage.googleapis.com/v1beta/models/{0}:generateContent?key={1}";
 
@@ -358,7 +358,7 @@ public sealed class GeminiCvScreeningService
         var content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
 
         var client = _httpClientFactory.CreateClient("GeminiClient");
-        var modelsToTry = new[] { GeminiModel, "gemini-3-flash-preview", "gemini-2.5-flash-lite", "gemini-2.0-flash" };
+        var modelsToTry = _apiKeyProvider.GetModelsToTry();
         HttpResponseMessage? response = null;
 
         foreach (var model in modelsToTry)

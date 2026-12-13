@@ -24,6 +24,8 @@ public class GeminiApiKeyProvider : IGeminiApiKeyProvider
     private readonly ILogger<GeminiApiKeyProvider> _logger;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IHostEnvironment? _hostEnvironment;
+    private readonly string _primaryModel;
+    private readonly List<string> _modelsToTry;
     private int _roundRobinIndex = 0;
     private readonly object _lock = new object();
 
@@ -63,6 +65,25 @@ public class GeminiApiKeyProvider : IGeminiApiKeyProvider
         _hostEnvironment = hostEnvironment;
         _apiKeys = new List<ApiKeyInfo>();
         _moduleToKeyIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        // 0. Đọc cấu hình Model Gemini từ appsettings.json (không hardcode rải rác, loại bỏ model đã shutdown như gemini-2.0-flash)
+        var configuredPrimary = configuration["GeminiAI:GeminiModel"]?.Trim();
+        _primaryModel = string.IsNullOrWhiteSpace(configuredPrimary) ? "gemini-3.5-flash-lite" : configuredPrimary;
+
+        var configuredFallbacks = configuration.GetSection("GeminiAI:FallbackModels").Get<List<string>>()
+            ?? new List<string> { "gemini-3.8-flash", "gemini-3-flash-preview", "gemini-2.5-flash" };
+
+        _modelsToTry = new List<string> { _primaryModel };
+        foreach (var m in configuredFallbacks)
+        {
+            var trimmedModel = m?.Trim();
+            if (!string.IsNullOrWhiteSpace(trimmedModel) &&
+                !trimmedModel.Equals("gemini-2.0-flash", StringComparison.OrdinalIgnoreCase) &&
+                !_modelsToTry.Contains(trimmedModel, StringComparer.OrdinalIgnoreCase))
+            {
+                _modelsToTry.Add(trimmedModel);
+            }
+        }
 
         // 1. Đọc danh sách API keys từ configuration
         var apiKeysSection = configuration.GetSection("GeminiAI:ApiKeys");
@@ -150,6 +171,10 @@ public class GeminiApiKeyProvider : IGeminiApiKeyProvider
             }
         }
     }
+
+    public string GetPrimaryModel() => _primaryModel;
+
+    public IReadOnlyList<string> GetModelsToTry() => _modelsToTry;
 
     public List<ModuleInfo> GetSupportedModules()
     {
@@ -346,23 +371,28 @@ public class GeminiApiKeyProvider : IGeminiApiKeyProvider
         };
         var jsonBody = JsonSerializer.Serialize(probeBody);
 
-        // Danh sách các endpoint thực tế của Google để kiểm tra (hỗ trợ cả AI Studio Key, Vertex AI Express Key AQ.*, OAuth Token...)
+        // Danh sách các endpoint thực tế của Google để kiểm tra (dùng danh sách model mới nhất từ cấu hình, hỗ trợ cả AI Studio & Vertex AI Express)
         var endpointsToTry = new List<string>();
         var encodedKey = Uri.EscapeDataString(cleanKey);
 
         if (cleanKey.StartsWith("AQ.", StringComparison.OrdinalIgnoreCase))
         {
-            endpointsToTry.Add($"https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key={encodedKey}");
-            endpointsToTry.Add($"https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.0-flash:generateContent?key={encodedKey}");
-            endpointsToTry.Add($"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={encodedKey}");
-            endpointsToTry.Add($"https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key={encodedKey}");
+            foreach (var model in _modelsToTry)
+            {
+                endpointsToTry.Add($"https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent?key={encodedKey}");
+            }
+            foreach (var model in _modelsToTry)
+            {
+                endpointsToTry.Add($"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={encodedKey}");
+            }
         }
         else
         {
-            endpointsToTry.Add($"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={encodedKey}");
-            endpointsToTry.Add($"https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key={encodedKey}");
-            endpointsToTry.Add($"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={encodedKey}");
-            endpointsToTry.Add($"https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key={encodedKey}");
+            foreach (var model in _modelsToTry)
+            {
+                endpointsToTry.Add($"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={encodedKey}");
+            }
+            endpointsToTry.Add($"https://aiplatform.googleapis.com/v1/publishers/google/models/{_primaryModel}:generateContent?key={encodedKey}");
         }
 
         string lastStatus = "Error";

@@ -461,18 +461,32 @@ CHỈ trả về JSON thuần (không markdown, không code block):
                     }
                 };
 
-                var jsonContent = new StringContent(
-                    JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+                var serializedPayload = JsonSerializer.Serialize(payload);
+                var modelsToTry = _apiKeyProvider.GetModelsToTry();
 
                 HttpResponseMessage? response = null;
                 for (int attempt = 0; attempt < 3; attempt++)
                 {
                     var currentKey = attempt == 0 ? apiKey : _apiKeyProvider.GetNextApiKey();
-                    var apiUrl = DATN.Services.Implements.GeminiApiKeyProvider.BuildGenerateContentUrl(currentKey, "gemini-2.5-flash");
-                    
-                    response = await httpClient.PostAsync(apiUrl, jsonContent);
-                    if (response.IsSuccessStatusCode) break;
-                    if (response.StatusCode == System.Net.HttpStatusCode.ServiceUnavailable && attempt < 2) continue;
+                    foreach (var modelName in modelsToTry)
+                    {
+                        using var jsonContent = new StringContent(serializedPayload, Encoding.UTF8, "application/json");
+                        var apiUrl = DATN.Services.Implements.GeminiApiKeyProvider.BuildGenerateContentUrl(currentKey, modelName);
+                        response = await httpClient.PostAsync(apiUrl, jsonContent);
+                        if (response.IsSuccessStatusCode)
+                        {
+                            _apiKeyProvider.ReportSuccess(currentKey);
+                            break;
+                        }
+                        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) continue;
+                        break;
+                    }
+                    if (response != null && response.IsSuccessStatusCode) break;
+                    if (response != null && ((int)response.StatusCode == 429 || response.StatusCode == System.Net.HttpStatusCode.ServiceUnavailable) && attempt < 2)
+                    {
+                        _apiKeyProvider.ReportFailure(currentKey);
+                        continue;
+                    }
                     break;
                 }
 

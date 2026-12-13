@@ -733,7 +733,7 @@ Trả về kết quả dưới dạng JSON với cấu trúc sau (KHÔNG thêm m
     private async Task<string> PostGeminiContentAsync(string apiKey, object requestBody)
     {
         var jsonContent = JsonSerializer.Serialize(requestBody);
-        var modelsToTry = new[] { "gemini-2.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash-lite", "gemini-2.0-flash" };
+        var modelsToTry = _apiKeyProvider.GetModelsToTry();
         HttpResponseMessage? response = null;
         string? lastError = null;
 

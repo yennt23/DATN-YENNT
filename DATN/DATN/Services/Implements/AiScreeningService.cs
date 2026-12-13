@@ -292,35 +292,47 @@ public class AiScreeningService : IAiScreeningService
                 };
 
                 var jsonContent = JsonSerializer.Serialize(requestBody);
-                var modelsToTry = new[] { "gemini-2.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash-lite" };
+                var modelsToTry = _apiKeyProvider.GetModelsToTry();
                 HttpResponseMessage? response = null;
                 string? responseJson = null;
 
-                foreach (var model in modelsToTry)
+                var currentKey = apiKey;
+                for (int keyAttempt = 0; keyAttempt < 3 && responseJson == null; keyAttempt++)
                 {
-                    try
+                    if (keyAttempt > 0)
                     {
-                        var apiUrl = GeminiApiKeyProvider.BuildGenerateContentUrl(apiKey, model);
-                        using var content = new StringContent(jsonContent, Encoding.UTF8, "application/json");
-                        response = await _httpClient.PostAsync(apiUrl, content);
-                        if (response.IsSuccessStatusCode)
-                        {
-                            responseJson = await response.Content.ReadAsStringAsync();
-                            _apiKeyProvider.ReportSuccess(apiKey);
-                            break;
-                        }
-
-                        var err = await response.Content.ReadAsStringAsync();
-                        _logger.LogWarning("Gemini screening with model {Model} failed: {StatusCode} - {Error}", model, response.StatusCode, err);
-                        if (response.StatusCode == System.Net.HttpStatusCode.BadRequest || (int)response.StatusCode == 429)
-                        {
-                            _apiKeyProvider.ReportFailure(apiKey, err);
-                            break;
-                        }
+                        try { currentKey = _apiKeyProvider.GetNextApiKey(); }
+                        catch { break; }
                     }
-                    catch (Exception ex)
+
+                    foreach (var model in modelsToTry)
                     {
-                        _logger.LogWarning(ex, "Lỗi gọi model {Model}", model);
+                        try
+                        {
+                            var apiUrl = GeminiApiKeyProvider.BuildGenerateContentUrl(currentKey, model);
+                            using var content = new StringContent(jsonContent, Encoding.UTF8, "application/json");
+                            response = await _httpClient.PostAsync(apiUrl, content);
+                            if (response.IsSuccessStatusCode)
+                            {
+                                responseJson = await response.Content.ReadAsStringAsync();
+                                _apiKeyProvider.ReportSuccess(currentKey);
+                                break;
+                            }
+
+                            var err = await response.Content.ReadAsStringAsync();
+                            _logger.LogWarning("Gemini screening with model {Model} (keyAttempt={KeyAttempt}) failed: {StatusCode} - {Error}", model, keyAttempt + 1, response.StatusCode, err);
+                            if (response.StatusCode == System.Net.HttpStatusCode.BadRequest ||
+                                response.StatusCode == System.Net.HttpStatusCode.Forbidden ||
+                                (int)response.StatusCode == 429)
+                            {
+                                _apiKeyProvider.ReportFailure(currentKey, err);
+                                break; // Chuyển sang key tiếp theo
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogWarning(ex, "Lỗi gọi model {Model}", model);
+                        }
                     }
                 }
 

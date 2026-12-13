@@ -35,6 +35,16 @@ public interface IGeminiApiKeyProvider
     int GetApiKeyCount();
 
     /// <summary>
+    /// Lấy tên model Gemini chính từ cấu hình (appsettings.json -> GeminiAI:GeminiModel)
+    /// </summary>
+    string GetPrimaryModel();
+
+    /// <summary>
+    /// Lấy danh sách model Gemini theo thứ tự ưu tiên (model chính + các model fallback đang hoạt động)
+    /// </summary>
+    IReadOnlyList<string> GetModelsToTry();
+
+    /// <summary>
     /// Báo cáo một request dùng key bị lỗi (status 429/5xx hoặc exception)
     /// </summary>
     void ReportFailure(string apiKey, string? errorMessage = null);

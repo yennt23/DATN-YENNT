@@ -391,48 +391,68 @@ NẾU người dùng hỏi ngoài phạm vi (chính trị, giải trí không li
                             throw;
                         }
 
-                        var urlWithKey = DATN.Services.Implements.GeminiApiKeyProvider.BuildGenerateContentUrl(key, "gemini-2.5-flash", isStream: true);
-                        try
+                        var modelsToTry = _apiKeyProvider.GetModelsToTry();
+                        HttpResponseMessage? lastResp = null;
+                        foreach (var modelName in modelsToTry)
                         {
-                            var req = new HttpRequestMessage(HttpMethod.Post, urlWithKey)
+                            var urlWithKey = DATN.Services.Implements.GeminiApiKeyProvider.BuildGenerateContentUrl(key, modelName, isStream: true);
+                            try
                             {
-                                Content = new StringContent(json, Encoding.UTF8, "application/json")
-                            };
+                                var req = new HttpRequestMessage(HttpMethod.Post, urlWithKey)
+                                {
+                                    Content = new StringContent(json, Encoding.UTF8, "application/json")
+                                };
 
-                            _logger.LogInformation("[Gemini] Gọi API (attempt {Attempt}) với key {KeyPreview}", attempt, TruncateKeyForLogs(key));
-                            var resp = await httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+                                _logger.LogInformation("[Gemini] Gọi API model {Model} (attempt {Attempt}) với key {KeyPreview}", modelName, attempt, TruncateKeyForLogs(key));
+                                var resp = await httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
 
-                            if (resp.IsSuccessStatusCode)
-                            {
-                                _apiKeyProvider.ReportSuccess(key);
-                                return resp;
+                                if (resp.IsSuccessStatusCode)
+                                {
+                                    _apiKeyProvider.ReportSuccess(key);
+                                    return resp;
+                                }
+
+                                if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
+                                {
+                                    _logger.LogWarning("[Gemini] Model {Model} trả 404, chuyển sang model fallback kế tiếp", modelName);
+                                    resp.Dispose();
+                                    continue;
+                                }
+
+                                lastResp = resp;
+                                break;
                             }
-
-                            // Report failure for 429/5xx
-                            if (resp.StatusCode == System.Net.HttpStatusCode.TooManyRequests || (int)resp.StatusCode >= 500)
+                            catch (OperationCanceledException) when (cts.IsCancellationRequested)
+                            {
+                                throw;
+                            }
+                            catch (Exception ex)
                             {
                                 _apiKeyProvider.ReportFailure(key);
-                                _logger.LogWarning("[Gemini] Non-success status {Status} on attempt {Attempt} (key preview: {KeyPreview})", resp.StatusCode, attempt, TruncateKeyForLogs(key));
-                                resp.Dispose();
+                                _logger.LogWarning(ex, "Lỗi khi gọi Gemini model {Model} trên attempt {Attempt}", modelName, attempt);
+                                lastResp = null;
+                                break;
+                            }
+                        }
 
-                                // jittered backoff
+                        if (lastResp != null)
+                        {
+                            if (lastResp.StatusCode == System.Net.HttpStatusCode.TooManyRequests || (int)lastResp.StatusCode >= 500)
+                            {
+                                _apiKeyProvider.ReportFailure(key);
+                                _logger.LogWarning("[Gemini] Non-success status {Status} on attempt {Attempt} (key preview: {KeyPreview})", lastResp.StatusCode, attempt, TruncateKeyForLogs(key));
+                                lastResp.Dispose();
+
                                 var jitter = new Random().Next(0, 300);
                                 await Task.Delay(delayMs + jitter, cts.Token);
                                 delayMs *= 2;
                                 continue;
                             }
 
-                            // Other non-success (4xx) - no retry
-                            return resp;
+                            return lastResp;
                         }
-                        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+
                         {
-                            throw;
-                        }
-                        catch (Exception ex)
-                        {
-                            _apiKeyProvider.ReportFailure(key);
-                            _logger.LogWarning(ex, "Lỗi khi gọi Gemini trên attempt {Attempt}", attempt);
                             var jitter = new Random().Next(0, 300);
                             await Task.Delay(delayMs + jitter, cts.Token);
                             delayMs *= 2;
@@ -443,7 +463,8 @@ NẾU người dùng hỏi ngoài phạm vi (chính trị, giải trí không li
                     throw new HttpRequestException("Failed to call Gemini after multiple attempts");
                 }
 
-                var baseUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse";
+                var primaryModel = _apiKeyProvider.GetPrimaryModel();
+                var baseUrl = $"https://generativelanguage.googleapis.com/v1beta/models/{primaryModel}:streamGenerateContent?alt=sse";
                 _logger.LogInformation($"[Gemini AI] Gọi API... Tokens ước tính: {payloadJson.Length} chars.");
                 HttpResponseMessage response;
                 try
