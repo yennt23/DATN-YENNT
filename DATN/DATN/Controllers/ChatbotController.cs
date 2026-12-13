@@ -283,28 +283,24 @@ NẾU người dùng hỏi ngoài phạm vi (chính trị, giải trí không li
 
                 if (isJobQuery)
                 {
-                    // Lấy Real-time 10 công việc OPEN mới nhất từ Database để AI có full context
-                    var activeJobs = await GetLatestOpenJobsAsync(10, cts.Token);
+                    // Lấy Real-time 5 công việc OPEN mới nhất từ Database để prompt nhẹ và phản hồi nhanh
+                    var activeJobs = await GetLatestOpenJobsAsync(5, cts.Token);
 
                     _logger.LogInformation($"[Chatbot] Đã tìm thấy {activeJobs.Count} jobs KCN mới nhất cho RAG.");
 
                     var jobsContext = activeJobs.Any()
-                        ? "=== 10 CHIẾN DỊCH VIỆC LÀM MỚI NHẤT ĐANG TUYỂN DỤNG TẠI ATS INDUSTRIAL (DỮ LIỆU THẬT TỪ DATABASE) ===\n" + string.Join("\n---\n", activeJobs.Select((j, idx) =>
+                        ? "=== 5 CHIẾN DỊCH VIỆC LÀM MỚI NHẤT ĐANG TUYỂN DỤNG TẠI ATS INDUSTRIAL (DỮ LIỆU THẬT TỪ DATABASE) ===\n" + string.Join("\n---\n", activeJobs.Select((j, idx) =>
                         {
                             var salaryText = j.SalaryMin.HasValue || j.SalaryMax.HasValue
                                 ? $"{j.SalaryMin?.ToString("N0") ?? "Thỏa thuận"} - {j.SalaryMax?.ToString("N0") ?? "Thỏa thuận"} {j.Currency ?? "VNĐ"}/tháng"
                                 : "Thỏa thuận";
-                            return $"Vị trí #{idx + 1}: {j.Title}\n" +
-                                   $"Bộ phận/Phân xưởng: {j.DepartmentName}\n" +
-                                   $"Địa điểm: {j.Location}\n" +
-                                   $"Số lượng cần tuyển: {j.NumberOfPositions}\n" +
-                                   $"Thu nhập: {salaryText}\n" +
-                                   $"Mô tả: {(j.Description?.Length > 250 ? j.Description.Substring(0, 250) + "..." : j.Description)}\n" +
-                                   $"Yêu cầu: {(j.Requirements?.Length > 250 ? j.Requirements.Substring(0, 250) + "..." : j.Requirements)}";
+                            return $"#{idx + 1}: {j.Title} | Bộ phận: {j.DepartmentName} | Địa điểm: {j.Location} | SL: {j.NumberOfPositions} | Lương: {salaryText}\n" +
+                                   $"Mô tả: {(j.Description?.Length > 120 ? j.Description.Substring(0, 120) + "..." : j.Description)}\n" +
+                                   $"Yêu cầu: {(j.Requirements?.Length > 120 ? j.Requirements.Substring(0, 120) + "..." : j.Requirements)}";
                         }))
                         : "Hiện tại hệ thống chưa có vị trí nào đang mở tuyển.";
 
-                    systemPrompt += $"\n{jobsContext}\n\nKhi ứng viên hỏi về công việc:\n• CHỈ sử dụng danh sách công việc thật ở trên, KHÔNG bịa thêm vị trí ngoài danh sách\n• Nếu hỏi chi tiết 1 vị trí, nêu rõ bộ phận, địa điểm, số lượng, mức lương, mô tả và yêu cầu của đúng vị trí đó\n• Nếu hỏi danh sách việc làm đang tuyển, liệt kê rõ các vị trí từ danh sách trên (tối đa 10 vị trí mới nhất)";
+                    systemPrompt += $"\n{jobsContext}\n\nKhi ứng viên hỏi về công việc:\n• CHỈ sử dụng danh sách công việc thật ở trên, KHÔNG bịa thêm vị trí ngoài danh sách\n• Nếu hỏi chi tiết 1 vị trí, nêu rõ bộ phận, địa điểm, số lượng, mức lương, mô tả và yêu cầu của đúng vị trí đó\n• Nếu hỏi chung về công việc đang tuyển, liệt kê gọn 5 vị trí mới nhất ở trên";
                 }
                 else if (isSkillQuery)
                 {
@@ -378,9 +374,10 @@ NẾU người dùng hỏi ngoài phạm vi (chính trị, giải trí không li
                 // 4. Hàm thực thi HTTP Call hỗ trợ Streaming với retry + per-key reporting
                 async Task<HttpResponseMessage> CallGeminiWithRetry(string baseModelUrl, string json, string moduleName)
                 {
-                    var maxAttempts = 3;
+                    var maxAttempts = 2;
                     var attempt = 0;
-                    var delayMs = 1000;
+                    var delayMs = 400;
+                    var modelsToTry = _apiKeyProvider.GetModelsToTry();
 
                     while (attempt < maxAttempts && !cts.IsCancellationRequested)
                     {
@@ -388,7 +385,7 @@ NẾU người dùng hỏi ngoài phạm vi (chính trị, giải trí không li
                         string key;
                         try
                         {
-                            key = _apiKeyProvider.GetApiKey(moduleName);
+                            key = attempt == 1 ? _apiKeyProvider.GetApiKey(moduleName) : _apiKeyProvider.GetNextApiKey();
                         }
                         catch (Exception ex)
                         {
@@ -396,20 +393,22 @@ NẾU người dùng hỏi ngoài phạm vi (chính trị, giải trí không li
                             throw;
                         }
 
-                        var modelsToTry = _apiKeyProvider.GetModelsToTry();
                         HttpResponseMessage? lastResp = null;
                         foreach (var modelName in modelsToTry)
                         {
                             var urlWithKey = DATN.Services.Implements.GeminiApiKeyProvider.BuildGenerateContentUrl(key, modelName, isStream: true);
                             try
                             {
+                                using var perCallCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+                                perCallCts.CancelAfter(TimeSpan.FromSeconds(15));
+
                                 var req = new HttpRequestMessage(HttpMethod.Post, urlWithKey)
                                 {
                                     Content = new StringContent(json, Encoding.UTF8, "application/json")
                                 };
 
                                 _logger.LogInformation("[Gemini] Gọi API model {Model} (attempt {Attempt}) với key {KeyPreview}", modelName, attempt, TruncateKeyForLogs(key));
-                                var resp = await httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+                                var resp = await httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, perCallCts.Token);
 
                                 if (resp.IsSuccessStatusCode)
                                 {
@@ -434,7 +433,7 @@ NẾU người dùng hỏi ngoài phạm vi (chính trị, giải trí không li
                             catch (Exception ex)
                             {
                                 _apiKeyProvider.ReportFailure(key);
-                                _logger.LogWarning(ex, "Lỗi khi gọi Gemini model {Model} trên attempt {Attempt}", modelName, attempt);
+                                _logger.LogWarning(ex, "Lỗi/Timeout khi gọi Gemini model {Model} trên attempt {Attempt}", modelName, attempt);
                                 lastResp = null;
                                 break;
                             }
@@ -442,26 +441,15 @@ NẾU người dùng hỏi ngoài phạm vi (chính trị, giải trí không li
 
                         if (lastResp != null)
                         {
-                            if (lastResp.StatusCode == System.Net.HttpStatusCode.TooManyRequests || (int)lastResp.StatusCode >= 500)
-                            {
-                                _apiKeyProvider.ReportFailure(key);
-                                _logger.LogWarning("[Gemini] Non-success status {Status} on attempt {Attempt} (key preview: {KeyPreview})", lastResp.StatusCode, attempt, TruncateKeyForLogs(key));
-                                lastResp.Dispose();
-
-                                var jitter = new Random().Next(0, 300);
-                                await Task.Delay(delayMs + jitter, cts.Token);
-                                delayMs *= 2;
-                                continue;
-                            }
-
-                            return lastResp;
+                            _apiKeyProvider.ReportFailure(key);
+                            _logger.LogWarning("[Gemini] Non-success status {Status} on attempt {Attempt} (key preview: {KeyPreview})", lastResp.StatusCode, attempt, TruncateKeyForLogs(key));
+                            lastResp.Dispose();
                         }
 
+                        if (attempt < maxAttempts)
                         {
-                            var jitter = new Random().Next(0, 300);
-                            await Task.Delay(delayMs + jitter, cts.Token);
+                            await Task.Delay(delayMs, cts.Token);
                             delayMs *= 2;
-                            continue;
                         }
                     }
 
@@ -528,6 +516,16 @@ NẾU người dùng hỏi ngoài phạm vi (chính trị, giải trí không li
                     }
                 }
                 
+                // Nếu Gemini không trả về nội dung nào (stream rỗng), tự động dùng fallback DB để không treo giao diện
+                if (assistantSb.Length == 0)
+                {
+                    var fallbackAnswer = await GenerateSmartFallbackAnswerAsync(request.Message, cts.Token);
+                    assistantSb.Append(fallbackAnswer);
+                    var fbJson = JsonSerializer.Serialize(new { text = fallbackAnswer });
+                    await Response.WriteAsync($"data: {fbJson}\n\n", cts.Token);
+                    await Response.Body.FlushAsync(cts.Token);
+                }
+
                 // Kết thúc Stream bình thường, gửi cờ DONE để nhả Frontend Loader
                 await Response.WriteAsync("data: [DONE]\n\n", cts.Token);
                 await Response.Body.FlushAsync(cts.Token);
@@ -823,7 +821,7 @@ NẾU người dùng hỏi ngoài phạm vi (chính trị, giải trí không li
                 msg.Contains("công nhân") || msg.Contains("qa") || msg.Contains("qc") || msg.Contains("kho") ||
                 msg.Contains("xe nâng") || msg.Contains("thông tin") || msg.Contains("lập trình"))
             {
-                var latestJobs = await GetLatestOpenJobsAsync(10, cancellationToken);
+                var latestJobs = await GetLatestOpenJobsAsync(5, cancellationToken);
                 if (latestJobs.Any())
                 {
                     // Nếu hỏi trúng 1 vị trí cụ thể, ưu tiên hiển thị chi tiết vị trí đó
