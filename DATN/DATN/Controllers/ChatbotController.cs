@@ -226,7 +226,7 @@ namespace DATN.Controllers
                 // 1. Phân luồng dữ liệu (RAG Keyword Router)
                 var msgLower = request.Message.ToLower();
                 // Nhận diện từ khóa tuyển dụng nhà máy, KCN và kỹ thuật
-                var isJobQuery = Regex.IsMatch(msgLower, @"(việc|job|công việc|công nhân|kỹ sư|smt|bảo trì|qa|qc|kho|lái xe|sản xuất|lao động|phụ kho|lắp ráp|vận hành|tuyển|vị trí|chân chạy|thời vụ|chính thức)");
+                var isJobQuery = Regex.IsMatch(msgLower, @"(việc|job|công việc|công nhân|kỹ sư|kỹ thuật|smt|bảo trì|plc|qa|qc|iqc|oqc|kho|thủ kho|lái xe|xe nâng|sản xuất|lao động|phụ kho|lắp ráp|vận hành|cơ khí|điện tử|lập trình|fullstack|tuyển|vị trí|chân chạy|thời vụ|chính thức|thông tin|mô tả|ứng tuyển)");
                 var isSkillQuery = Regex.IsMatch(msgLower, @"(kỹ năng|skill|yêu cầu|tiêu chuẩn|bằng cấp|chứng chỉ|tiêu chí|kinh nghiệm)");
                 // Nới lỏng Regex: Chấp nhận các câu chào ngắn gọn (dưới 30 ký tự)
                 var isSmallTalk = request.Message.Length < 35 && Regex.IsMatch(msgLower, @"^(hi|hello|chào|xin chào|ê|alo|bye|tạm biệt|hi there|hey|tư vấn|bạn là ai|giúp|trợ giúp)");
@@ -283,23 +283,28 @@ NẾU người dùng hỏi ngoài phạm vi (chính trị, giải trí không li
 
                 if (isJobQuery)
                 {
-                    // Lấy Real-time job details (not just titles) để AI có full context
-                    var utcNow = DateTime.UtcNow;
-                    var activeJobs = await _context.Jobs
-                        .Where(j => j.Status == "OPEN" && !j.IsDeleted && (j.Deadline == null || j.Deadline >= utcNow))
-                        .OrderByDescending(j => j.CreatedAt)
-                        .Take(8)
-                        .Select(j => new { j.Title, j.Description, j.Requirements, j.SalaryMin, j.SalaryMax, j.Currency })
-                        .ToListAsync(cts.Token);
-                    
-                    _logger.LogInformation($"[Chatbot] Đã tìm thấy {activeJobs.Count} jobs KCN cho RAG.");
-                    
+                    // Lấy Real-time 10 công việc OPEN mới nhất từ Database để AI có full context
+                    var activeJobs = await GetLatestOpenJobsAsync(10, cts.Token);
+
+                    _logger.LogInformation($"[Chatbot] Đã tìm thấy {activeJobs.Count} jobs KCN mới nhất cho RAG.");
+
                     var jobsContext = activeJobs.Any()
-                        ? "=== CÁC CHIẾN DỊCH VIỆC LÀM ĐANG TUYỂN DỤNG TẠI ATS INDUSTRIAL ===\n" + string.Join("\n---\n", activeJobs.Select((j, idx) =>
-                            $"Vị trí #{idx + 1}: {j.Title}\nMô tả: {(j.Description?.Length > 200 ? j.Description.Substring(0, 200) + "..." : j.Description)}\nYêu cầu: {(j.Requirements?.Length > 200 ? j.Requirements.Substring(0, 200) + "..." : j.Requirements)}\nThu nhập: {j.SalaryMin?.ToString("N0") ?? "?"}-{j.SalaryMax?.ToString("N0") ?? "?"} {j.Currency ?? "VNĐ"}/tháng"))
-                        : "Hiện tại nhà máy đang mở các đợt tiếp nhận liên tục cho công nhân sản xuất và kỹ thuật viên.";
-                    
-                    systemPrompt += $"\n{jobsContext}\n\nKhi ứng viên hỏi về công việc:\n• Nêu rõ vị trí phù hợp, mức thu nhập và quyền lợi\n• Hướng dẫn ứng viên đăng ký qua form online hoặc quét mã QR tuyển dụng của nhà máy";
+                        ? "=== 10 CHIẾN DỊCH VIỆC LÀM MỚI NHẤT ĐANG TUYỂN DỤNG TẠI ATS INDUSTRIAL (DỮ LIỆU THẬT TỪ DATABASE) ===\n" + string.Join("\n---\n", activeJobs.Select((j, idx) =>
+                        {
+                            var salaryText = j.SalaryMin.HasValue || j.SalaryMax.HasValue
+                                ? $"{j.SalaryMin?.ToString("N0") ?? "Thỏa thuận"} - {j.SalaryMax?.ToString("N0") ?? "Thỏa thuận"} {j.Currency ?? "VNĐ"}/tháng"
+                                : "Thỏa thuận";
+                            return $"Vị trí #{idx + 1}: {j.Title}\n" +
+                                   $"Bộ phận/Phân xưởng: {j.DepartmentName}\n" +
+                                   $"Địa điểm: {j.Location}\n" +
+                                   $"Số lượng cần tuyển: {j.NumberOfPositions}\n" +
+                                   $"Thu nhập: {salaryText}\n" +
+                                   $"Mô tả: {(j.Description?.Length > 250 ? j.Description.Substring(0, 250) + "..." : j.Description)}\n" +
+                                   $"Yêu cầu: {(j.Requirements?.Length > 250 ? j.Requirements.Substring(0, 250) + "..." : j.Requirements)}";
+                        }))
+                        : "Hiện tại hệ thống chưa có vị trí nào đang mở tuyển.";
+
+                    systemPrompt += $"\n{jobsContext}\n\nKhi ứng viên hỏi về công việc:\n• CHỈ sử dụng danh sách công việc thật ở trên, KHÔNG bịa thêm vị trí ngoài danh sách\n• Nếu hỏi chi tiết 1 vị trí, nêu rõ bộ phận, địa điểm, số lượng, mức lương, mô tả và yêu cầu của đúng vị trí đó\n• Nếu hỏi danh sách việc làm đang tuyển, liệt kê rõ các vị trí từ danh sách trên (tối đa 10 vị trí mới nhất)";
                 }
                 else if (isSkillQuery)
                 {
@@ -473,8 +478,8 @@ NẾU người dùng hỏi ngoài phạm vi (chính trị, giải trí không li
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning(ex, "Gọi Gemini thất bại sau retry, kích hoạt bộ phản hồi thông minh KCN dự phòng");
-                    var smartAnswer = GenerateSmartFallbackAnswer(request.Message);
+                    _logger.LogWarning(ex, "Gọi Gemini thất bại sau retry, kích hoạt bộ phản hồi thông minh KCN dự phòng từ Database");
+                    var smartAnswer = await GenerateSmartFallbackAnswerAsync(request.Message, cts.Token);
                     await WriteStreamEvent(Response, smartAnswer);
                     await SaveAssistantMessageAsync(smartAnswer, sessionId, cts.Token);
                     return;
@@ -587,6 +592,14 @@ NẾU người dùng hỏi ngoài phạm vi (chính trị, giải trí không li
 
             foreach (var faq in candidates)
             {
+                // Bỏ qua các FAQ hardcode danh sách vị trí tuyển dụng cũ để luôn lấy danh sách công việc thật mới nhất từ DB
+                if (!string.IsNullOrWhiteSpace(faq.Answer) &&
+                    (faq.Answer.Contains("đợt tuyển dụng liên tục cho các vị trí chủ lực", StringComparison.OrdinalIgnoreCase) ||
+                     faq.Answer.Contains("Công nhân thời vụ, đóng gói và kiểm định sản phẩm", StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
                 var question = faq.Question?.Trim().ToLower() ?? string.Empty;
                 if (!string.IsNullOrWhiteSpace(question)
                     && (normalized.Contains(question) || question.Contains(normalized)))
@@ -764,9 +777,94 @@ NẾU người dùng hỏi ngoài phạm vi (chính trị, giải trí không li
             }
         }
 
-        private string GenerateSmartFallbackAnswer(string userMessage)
+        private sealed class LatestJobBrief
+        {
+            public string Title { get; set; } = string.Empty;
+            public string DepartmentName { get; set; } = string.Empty;
+            public string Location { get; set; } = string.Empty;
+            public int NumberOfPositions { get; set; }
+            public decimal? SalaryMin { get; set; }
+            public decimal? SalaryMax { get; set; }
+            public string? Currency { get; set; }
+            public string? Description { get; set; }
+            public string? Requirements { get; set; }
+        }
+
+        private async Task<List<LatestJobBrief>> GetLatestOpenJobsAsync(int take, CancellationToken cancellationToken)
+        {
+            var utcNow = DateTime.UtcNow;
+            return await _context.Jobs
+                .AsNoTracking()
+                .Include(j => j.DepartmentNavigation)
+                .Where(j => j.Status == "OPEN" && !j.IsDeleted && (j.Deadline == null || j.Deadline >= utcNow))
+                .OrderByDescending(j => j.CreatedAt)
+                .Take(take)
+                .Select(j => new LatestJobBrief
+                {
+                    Title = j.Title,
+                    DepartmentName = j.DepartmentNavigation != null ? j.DepartmentNavigation.DepartmentName : (j.Department ?? "Nhà máy"),
+                    Location = j.Location ?? "Khu công nghiệp",
+                    NumberOfPositions = j.NumberOfPositions ?? 1,
+                    SalaryMin = j.SalaryMin,
+                    SalaryMax = j.SalaryMax,
+                    Currency = j.Currency,
+                    Description = j.Description,
+                    Requirements = j.Requirements
+                })
+                .ToListAsync(cancellationToken);
+        }
+
+        private async Task<string> GenerateSmartFallbackAnswerAsync(string userMessage, CancellationToken cancellationToken)
         {
             var msg = (userMessage ?? string.Empty).ToLower();
+
+            if (msg.Contains("vị trí") || msg.Contains("việc làm") || msg.Contains("tuyển") || msg.Contains("công việc") ||
+                msg.Contains("smt") || msg.Contains("bảo trì") || msg.Contains("plc") || msg.Contains("kỹ sư") ||
+                msg.Contains("công nhân") || msg.Contains("qa") || msg.Contains("qc") || msg.Contains("kho") ||
+                msg.Contains("xe nâng") || msg.Contains("thông tin") || msg.Contains("lập trình"))
+            {
+                var latestJobs = await GetLatestOpenJobsAsync(10, cancellationToken);
+                if (latestJobs.Any())
+                {
+                    // Nếu hỏi trúng 1 vị trí cụ thể, ưu tiên hiển thị chi tiết vị trí đó
+                    var matchedJob = latestJobs.FirstOrDefault(j =>
+                    {
+                        var titleLower = j.Title.ToLower();
+                        if (msg.Contains(titleLower)) return true;
+                        var tokens = titleLower.Split(new[] { ' ', ',', '.', '/', '&', '-', '(', ')' }, StringSplitOptions.RemoveEmptyEntries)
+                            .Where(t => t.Length >= 3 && t != "nhân" && t != "viên" && t != "công" && t != "tuyển" && t != "nhà" && t != "máy")
+                            .Distinct()
+                            .ToList();
+                        return tokens.Count >= 2 && tokens.Count(t => msg.Contains(t)) >= 2;
+                    });
+
+                    if (matchedJob != null)
+                    {
+                        var salary = matchedJob.SalaryMin.HasValue || matchedJob.SalaryMax.HasValue
+                            ? $"{matchedJob.SalaryMin?.ToString("N0") ?? "Thỏa thuận"} – {matchedJob.SalaryMax?.ToString("N0") ?? "Thỏa thuận"} {matchedJob.Currency ?? "VNĐ"}/tháng"
+                            : "Thỏa thuận";
+                        return $"Thông tin chi tiết vị trí **{matchedJob.Title}**:\n" +
+                               $"• Bộ phận / Phân xưởng: {matchedJob.DepartmentName}\n" +
+                               $"• Địa điểm làm việc: {matchedJob.Location}\n" +
+                               $"• Số lượng tuyển: {matchedJob.NumberOfPositions} người\n" +
+                               $"• Mức thu nhập: {salary}\n" +
+                               (!string.IsNullOrWhiteSpace(matchedJob.Description) ? $"• Mô tả: {matchedJob.Description}\n" : "") +
+                               (!string.IsNullOrWhiteSpace(matchedJob.Requirements) ? $"• Yêu cầu: {matchedJob.Requirements}\n" : "") +
+                               "Bạn có thể bấm ứng tuyển trực tiếp hoặc nộp CV ngay trên hệ thống ATS Industrial!";
+                    }
+
+                    var lines = latestJobs.Select((j, idx) =>
+                    {
+                        var salary = j.SalaryMin.HasValue || j.SalaryMax.HasValue
+                            ? $" ({j.SalaryMin?.ToString("N0") ?? "Thỏa thuận"}–{j.SalaryMax?.ToString("N0") ?? "Thỏa thuận"} {j.Currency ?? "VNĐ"})"
+                            : " (Lương thỏa thuận)";
+                        return $"{idx + 1}. {j.Title} — {j.DepartmentName}{salary} [Tuyển {j.NumberOfPositions} người]";
+                    });
+                    return $"Hiện tại hệ thống ATS Industrial đang mở tuyển {latestJobs.Count} vị trí mới nhất:\n" +
+                           string.Join("\n", lines) +
+                           "\n\nBạn muốn xem chi tiết mô tả và yêu cầu của vị trí nào?";
+                }
+            }
 
             if (msg.Contains("lương") || msg.Contains("thu nhập") || msg.Contains("thưởng") || msg.Contains("phụ cấp") || msg.Contains("tiền"))
             {
@@ -810,16 +908,6 @@ NẾU người dùng hỏi ngoài phạm vi (chính trị, giải trí không li
                 return "Nhà máy có khu Ký túc xá miễn phí dành cho công nhân viên ở xa:\n" +
                        "• Phòng ở sạch sẽ, trang bị điều hòa nhiệt độ, bình nóng lạnh, quạt mát và wifi tốc độ cao.\n" +
                        "• Có bảo vệ an ninh 24/7 và khu vực thể thao, căng tin tiện lợi.";
-            }
-
-            if (msg.Contains("vị trí") || msg.Contains("việc làm") || msg.Contains("tuyển") || msg.Contains("công việc") || msg.Contains("smt") || msg.Contains("bảo trì") || msg.Contains("chân chạy"))
-            {
-                return "Các vị trí việc làm KCN đang tuyển dụng liên tục:\n" +
-                       "• Công nhân vận hành dây chuyền SMT & Lắp ráp linh kiện (Số lượng lớn, nhận cả người chưa có kinh nghiệm).\n" +
-                       "• Kỹ sư Tự động hóa PLC & Kỹ thuật bảo trì máy móc dây chuyền.\n" +
-                       "• Chuyên viên Quản lý chất lượng IQC / OQC / QA (ISO, 5S).\n" +
-                       "• Nhân viên kho vận, thủ kho và lái xe nâng Reach Truck.\n" +
-                       "Bạn có thể quét mã QR chiến dịch hoặc nộp hồ sơ trực tuyến ngay trên hệ thống ATS Industrial!";
             }
 
             return "Chào bạn, tôi là ATS Assistant - Trợ lý Tuyển dụng KCN ATS Industrial. Bạn có thể hỏi tôi về các vị trí việc làm đang tuyển dụng, mức lương thưởng, phụ cấp chuyên cần, thủ tục hồ sơ (CCCD/KSK), xe đưa đón hoặc quy trình thử việc 30 ngày tại nhà máy!";
