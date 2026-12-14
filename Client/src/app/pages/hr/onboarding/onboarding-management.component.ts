@@ -9,7 +9,7 @@ import { ToastService } from '../../../services/toast.service';
 export type OnboardingTrack = 'PROFESSIONAL' | 'MASS_LABOR';
 export type MedicalStatus = 'Pending' | 'Passed' | 'Failed';
 export type OnboardingStatus = 'InterviewPassed' | 'Waitlisted' | 'Hired' | 'No_Show_Cancelled';
-export type OnboardingSubTab = 'ALL' | 'PENDING_MEDICAL' | 'ELIGIBLE' | 'WAITLIST' | 'HIRED' | 'NO_SHOW';
+export type OnboardingSubTab = 'ALL' | 'PENDING_MEDICAL' | 'ELIGIBLE' | 'WAITLIST' | 'HIRED' | 'EARLY_RESIGNED' | 'NO_SHOW';
 
 export interface OnboardingRecord {
   applicationId: string;
@@ -133,8 +133,9 @@ export class OnboardingManagementComponent implements OnInit {
       ).length,
       eligible: all.filter(r => this.isEligibleForEmployeeCode(r)).length,
       waitlist: all.filter(r => r.status === 'Waitlisted').length,
-      hired: all.filter(r => r.status === 'Hired' || !!r.convertedEmployeeCode).length,
-      noShow: all.filter(r => r.status === 'No_Show_Cancelled').length
+      hired: all.filter(r => (r.status === 'Hired' || !!r.convertedEmployeeCode) && r.probation30DayStatus !== 'Early_Resigned').length,
+      earlyResigned: all.filter(r => (r.status === 'Hired' || !!r.convertedEmployeeCode) && r.probation30DayStatus === 'Early_Resigned').length,
+      noShow: all.filter(r => r.status === 'No_Show_Cancelled' || r.offerStatus === 'Offer_Declined').length
     };
   });
 
@@ -154,9 +155,11 @@ export class OnboardingManagementComponent implements OnInit {
       } else if (tab === 'WAITLIST') {
         if (item.status !== 'Waitlisted') return false;
       } else if (tab === 'HIRED') {
-        if (item.status !== 'Hired' && !item.convertedEmployeeCode) return false;
+        if ((item.status !== 'Hired' && !item.convertedEmployeeCode) || item.probation30DayStatus === 'Early_Resigned') return false;
+      } else if (tab === 'EARLY_RESIGNED') {
+        if ((item.status !== 'Hired' && !item.convertedEmployeeCode) || item.probation30DayStatus !== 'Early_Resigned') return false;
       } else if (tab === 'NO_SHOW') {
-        if (item.status !== 'No_Show_Cancelled') return false;
+        if (item.status !== 'No_Show_Cancelled' && item.offerStatus !== 'Offer_Declined') return false;
       }
 
       if (dept !== 'ALL' && item.departmentCode !== dept) return false;
@@ -740,26 +743,25 @@ export class OnboardingManagementComponent implements OnInit {
   // ── Logic 6: Đánh giá thử việc 30 ngày (Probation 30-Day Feedback) ───
   updateProbationFeedback(record: OnboardingRecord, status: 'Passed_30Days' | 'Early_Resigned'): void {
     const isPassed = status === 'Passed_30Days';
-    const statusLabel = isPassed ? '🏆 Đạt thử việc 30 ngày' : '📉 Nghỉ việc sớm (<30 ngày)';
+    const statusLabel = isPassed ? 'Đạt thử việc 30 ngày' : 'Nghỉ sớm (<30 ngày)';
 
-    // Cập nhật ngay trên giao diện (Optimistic UI)
+    // Cập nhật ngay trên giao diện
     this.records.update(list =>
       list.map(r => r.applicationId === record.applicationId
         ? { ...r, probation30DayStatus: status }
         : r)
     );
 
-    // Kiểm tra nếu là ApplicationId thực (GUID) thì gọi Backend API
     const isValidGuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(record.applicationId);
     if (isValidGuid) {
       this.http.post<any>(`${environment.apiUrl}/Onboarding/applications/${record.applicationId}/probation-feedback`, {
         probationStatus: status,
-        feedbackNote: isPassed ? 'Hoàn thành tốt 30 ngày thử việc' : 'Nghỉ việc trước thời hạn 30 ngày'
+        feedbackNote: isPassed ? 'Hoàn thành tốt 30 ngày thử việc' : 'Nghỉ sớm trong thời gian thử việc (<30 ngày)'
       }).subscribe({
         next: (res) => {
           this.toast.success(
-            'Đánh giá thử việc thành công',
-            `Đã ghi nhận ${statusLabel} cho ${record.fullName} (Mã: ${record.convertedEmployeeCode}).`
+            'Đã cập nhật thử việc',
+            res?.message || `Đã ghi nhận ${statusLabel} cho ${record.fullName} (Mã: ${record.convertedEmployeeCode}).`
           );
           this.fetchBackendOnboardingCandidates();
         },
@@ -769,7 +771,7 @@ export class OnboardingManagementComponent implements OnInit {
       });
     } else {
       this.toast.success(
-        'Đánh giá thử việc (Demo)',
+        'Đã cập nhật thử việc',
         `Đã ghi nhận ${statusLabel} cho nhân viên ${record.fullName} (Mã: ${record.convertedEmployeeCode}).`
       );
     }

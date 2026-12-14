@@ -89,7 +89,7 @@
         (click)="activeTab.set('NO_SHOW')"
         class="bg-white rounded-xl border border-slate-200 p-4 shadow-xs hover:border-slate-300 transition cursor-pointer">
         <div class="flex items-center justify-between">
-          <span class="text-xs font-semibold text-slate-500">Không nhận việc (No-Show)</span>
+          <span class="text-xs font-semibold text-slate-500">Không nhận việc</span>
           <span class="text-xs text-rose-600 font-medium">Đã hoàn chỉ tiêu</span>
         </div>
         <div class="mt-2 flex items-baseline gap-2">
@@ -139,7 +139,7 @@
           (click)="activeTab.set('WAITLIST')"
           class="px-3.5 py-2.5 border-b-2 text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
           [ngClass]="activeTab() === 'WAITLIST' ? 'border-blue-600 text-blue-600' : 'border-transparent text-slate-600 hover:text-slate-900'">
-          <span>Dự bị (Waitlist)</span>
+          <span>Danh sách dự bị</span>
           <span class="px-1.5 py-0.5 rounded-full text-[11px]"
             [ngClass]="activeTab() === 'WAITLIST' ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-600'">{{ tabCounts().waitlist }}</span>
         </button>
@@ -152,6 +152,16 @@
           <span>Đã cấp Mã NV</span>
           <span class="px-1.5 py-0.5 rounded-full text-[11px]"
             [ngClass]="activeTab() === 'HIRED' ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-600'">{{ tabCounts().hired }}</span>
+        </button>
+
+        <button
+          type="button"
+          (click)="activeTab.set('EARLY_RESIGNED')"
+          class="px-3.5 py-2.5 border-b-2 text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+          [ngClass]="activeTab() === 'EARLY_RESIGNED' ? 'border-amber-600 text-amber-700' : 'border-transparent text-slate-600 hover:text-slate-900'">
+          <span>Nghỉ sớm</span>
+          <span class="px-1.5 py-0.5 rounded-full text-[11px]"
+            [ngClass]="activeTab() === 'EARLY_RESIGNED' ? 'bg-amber-50 text-amber-700' : 'bg-slate-100 text-slate-600'">{{ tabCounts().earlyResigned }}</span>
         </button>
 
         <button
@@ -184,7 +194,7 @@
             <option value="ALL">Tất cả phòng ban / xưởng</option>
             <option value="PROD_LINE">Xưởng Sản Xuất Điện Tử</option>
             <option value="TECH_MNT">Kỹ Thuật & Bảo Trì</option>
-            <option value="WH_LOGS">Kho Vận & Logistics</option>
+            <option value="WH_LOGS">Kho Vận &amp; Giao Nhận</option>
             <option value="QA_QC">Quản Lý Chất Lượng</option>
           </select>
 
@@ -378,12 +388,12 @@
                     </div>
                   } @else if (item.status === 'Waitlisted') {
                     <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap">
-                      Dự bị (Waitlist)
+                      Danh sách dự bị
                     </span>
                     <div class="text-[11px] text-slate-400 mt-0.5 whitespace-nowrap">Chờ trống chỉ tiêu</div>
                   } @else if (item.status === 'No_Show_Cancelled' || item.offerStatus === 'Offer_Declined') {
                     <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap">
-                      {{ item.offerStatus === 'Offer_Declined' ? '❌ Đã từ chối Offer' : 'Không nhận việc' }}
+                      {{ item.offerStatus === 'Offer_Declined' ? 'Đã từ chối nhận việc' : 'Không nhận việc' }}
                     </span>
                     @if (item.noShowReason || item.offerResponseNote) {
                       <div class="text-[11px] text-slate-500 mt-0.5 max-w-[160px] truncate" [title]="item.noShowReason || item.offerResponseNote">{{ item.noShowReason || item.offerResponseNote }}</div>
@@ -397,21 +407,21 @@
                       @if (item.offerStatus === 'Offer_Sent') {
                         <div class="space-y-1">
                           <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-300 whitespace-nowrap">
-                            📨 Đã gửi Offer {{ item.offeredSalary ? '(' + (item.offeredSalary | number) + 'đ)' : '' }}
+                            📨 Đã gửi thư mời {{ item.offeredSalary ? '(' + (item.offeredSalary | number) + 'đ)' : '' }}
                           </span>
                           <div class="flex items-center gap-1 flex-wrap">
                             <button
                               type="button"
                               (click)="respondOfferStatus(item, true)"
                               class="px-1.5 py-0.5 rounded bg-teal-600 hover:bg-teal-700 text-white text-[10px] font-semibold cursor-pointer whitespace-nowrap"
-                              title="Ứng viên chưa thao tác trên web -> Admin xác nhận ứng viên đã đồng ý Offer">
+                              title="Ứng viên chưa thao tác trên web -> Nhân sự xác nhận ứng viên đã đồng ý nhận việc">
                               ✓ UV Đồng ý
                             </button>
                             <button
                               type="button"
                               (click)="respondOfferStatus(item, false)"
                               class="px-1.5 py-0.5 rounded bg-rose-100 hover:bg-rose-200 text-rose-700 border border-rose-200 text-[10px] font-semibold cursor-pointer whitespace-nowrap"
-                              title="Ứng viên chưa thao tác trên web -> Admin xác nhận ứng viên từ chối Offer">
+                              title="Ứng viên chưa thao tác trên web -> Nhân sự xác nhận ứng viên từ chối nhận việc">
                               ✕ UV Từ chối
                             </button>
                           </div>
@@ -419,7 +429,7 @@
                       } @else if (item.offerStatus === 'Offer_Accepted') {
                         <div>
                           <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
-                            ✅ Đã nhận Offer {{ item.offeredSalary ? '(' + (item.offeredSalary | number) + 'đ)' : '' }}
+                            ✅ Đã đồng ý nhận việc {{ item.offeredSalary ? '(' + (item.offeredSalary | number) + 'đ)' : '' }}
                           </span>
                         </div>
                       }
@@ -448,7 +458,7 @@
                             (click)="openOfferModal(item)"
                             class="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold shadow-2xs transition cursor-pointer whitespace-nowrap flex items-center gap-1">
                             <span>📧</span>
-                            <span>{{ item.offerStatus === 'Offer_Sent' ? 'Gửi lại Offer' : 'Gửi Offer' }}</span>
+                            <span>{{ item.offerStatus === 'Offer_Sent' ? 'Gửi lại thư mời' : 'Gửi thư mời' }}</span>
                           </button>
                         }
 
@@ -473,13 +483,23 @@
                         </button>
                       }
 
-                      @if (item.status === 'Hired' || item.status === 'InterviewPassed') {
+                      @if ((item.status === 'Hired' || item.status === 'InterviewPassed') && item.probation30DayStatus !== 'Passed_30Days' && item.probation30DayStatus !== 'Early_Resigned') {
                         <button
                           type="button"
                           (click)="openNoShowModal(item)"
                           class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 text-slate-600 text-xs font-medium transition cursor-pointer whitespace-nowrap">
-                          Báo No-Show
+                          Báo không nhận việc
                         </button>
+                      }
+
+                      @if (item.probation30DayStatus === 'Passed_30Days') {
+                        <span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold whitespace-nowrap">
+                          Đã chốt thử việc
+                        </span>
+                      } @else if (item.probation30DayStatus === 'Early_Resigned') {
+                        <span class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold whitespace-nowrap">
+                          Đã nghỉ việc
+                        </span>
                       }
                     </div>
 
@@ -529,7 +549,7 @@
         <div>
           <p class="text-sm font-bold">Đã chọn {{ selectedCount() }} ứng viên đủ điều kiện (Đạt KSK & Đủ CCCD)</p>
           <p class="text-xs text-slate-300">
-            Định biên hiện tại: {{ hiredCount() }}/{{ targetQuantity() }} — Nếu vượt trần sẽ tự động chuyển phần dư sang Dự bị (Waitlist).
+            Định biên hiện tại: {{ hiredCount() }}/{{ targetQuantity() }} — Nếu vượt trần sẽ tự động chuyển phần dư sang Danh sách dự bị.
           </p>
         </div>
       </div>
@@ -561,7 +581,7 @@
       <div class="bg-white rounded-2xl max-w-lg w-full border border-slate-200 shadow-2xl overflow-hidden">
         <div class="bg-white text-slate-900 border-b border-slate-200 px-6 py-4 flex items-center justify-between">
           <div class="flex items-center gap-2">
-            <h3 class="font-bold text-base">Xử Lý Không Nhận Việc (No-Show) &amp; Tiếp Nhận Thay Thế</h3>
+            <h3 class="font-bold text-base">Xử Lý Không Nhận Việc &amp; Tiếp Nhận Thay Thế</h3>
           </div>
           <button type="button" (click)="closeNoShowModal()" class="text-slate-400 hover:text-slate-700 text-lg cursor-pointer">✕</button>
         </div>
@@ -591,7 +611,7 @@
                   <span class="px-2 py-0.5 rounded bg-slate-800 text-white text-xs font-semibold">{{ waitlistTop.aiMatchingScore }} điểm</span>
                 </div>
                 <p class="text-sm font-semibold text-slate-900">{{ waitlistTop.fullName }} — {{ waitlistTop.phone }}</p>
-                <p class="text-xs text-slate-600">CCCD: {{ waitlistTop.citizenId || 'Đã xác thực' }} • KSK: {{ waitlistTop.medicalCheckStatus }}</p>
+                <p class="text-xs text-slate-600">CCCD: {{ waitlistTop.citizenId || 'Đã xác thực' }} • KSK: {{ waitlistTop.medicalCheckStatus === 'Passed' ? 'Đạt KSK' : (waitlistTop.medicalCheckStatus === 'Failed' ? 'Không đạt' : 'Chờ khám') }}</p>
               </div>
             }
 
@@ -624,7 +644,7 @@
                     {{ candidateToPromote.fullName }} ({{ candidateToPromote.aiMatchingScore }} điểm)
                   </h4>
                   <p class="text-xs text-slate-600">
-                    SĐT: {{ candidateToPromote.phone }} • CCCD: {{ candidateToPromote.citizenId }} • KSK: {{ candidateToPromote.medicalCheckStatus }}
+                    SĐT: {{ candidateToPromote.phone }} • CCCD: {{ candidateToPromote.citizenId }} • KSK: {{ candidateToPromote.medicalCheckStatus === 'Passed' ? 'Đạt KSK' : (candidateToPromote.medicalCheckStatus === 'Failed' ? 'Không đạt' : 'Chờ khám') }}
                   </p>
                 </div>
 
@@ -636,7 +656,7 @@
                 </button>
               </div>
             } @else {
-              <p class="text-xs text-slate-500 text-center py-2">Hiện không còn ứng viên nào trong danh sách Dự bị (Waitlist).</p>
+              <p class="text-xs text-slate-500 text-center py-2">Hiện không còn ứng viên nào trong Danh sách dự bị.</p>
             }
 
             <div class="flex justify-end pt-2">
@@ -700,8 +720,8 @@
           <div class="flex items-center gap-2.5">
             <span class="w-8 h-8 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center text-sm font-bold">📧</span>
             <div>
-              <h3 class="font-bold text-sm sm:text-base">Gửi Thư Mời Nhận Việc (Offer Letter)</h3>
-              <p class="text-[11px] text-slate-500">Chốt mức lương thỏa thuận &amp; gửi thông báo trúng tuyển qua Email</p>
+              <h3 class="font-bold text-sm sm:text-base">Gửi Thư Mời Nhận Việc</h3>
+              <p class="text-[11px] text-slate-500">Chốt mức lương thỏa thuận &amp; gửi thông báo trúng tuyển qua email</p>
             </div>
           </div>
           <button type="button" (click)="closeOfferModal()" class="text-slate-400 hover:text-slate-700 text-lg cursor-pointer">✕</button>
@@ -789,7 +809,7 @@
               (click)="confirmSendOffer()"
               class="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold shadow-sm transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5">
               <span>📧</span>
-              <span>{{ isSendingOffer() ? 'Đang gửi Offer...' : 'Xác nhận & Gửi Offer Letter' }}</span>
+              <span>{{ isSendingOffer() ? 'Đang gửi thư mời...' : 'Xác nhận & Gửi thư mời nhận việc' }}</span>
             </button>
           </div>
         </div>

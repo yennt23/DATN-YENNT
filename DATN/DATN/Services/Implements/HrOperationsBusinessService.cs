@@ -587,6 +587,8 @@ public class HrOperationsBusinessService : IHrOperationsBusinessService
     {
         var application = await _context.Applications
             .Include(a => a.Job)
+                .ThenInclude(j => j.DepartmentNavigation)
+            .Include(a => a.Candidate)
             .FirstOrDefaultAsync(a => a.ApplicationId == applicationId);
 
         if (application == null)
@@ -597,17 +599,63 @@ public class HrOperationsBusinessService : IHrOperationsBusinessService
         var validStatuses = new[] { "Passed_30Days", "Early_Resigned", "In_Probation" };
         if (!validStatuses.Contains(request.ProbationStatus))
         {
-            return (false, $"Trạng thái thử việc '{request.ProbationStatus}' không hợp lệ. Chỉ chấp nhận Passed_30Days hoặc Early_Resigned.", null);
+            return (false, $"Trạng thái thử việc '{request.ProbationStatus}' không hợp lệ.", null);
         }
 
         application.Probation30DayStatus = request.ProbationStatus;
+
         try
         {
             await _context.SaveChangesAsync();
         }
         catch (DbUpdateException dbEx)
         {
-            _logger.LogError(dbEx, "Lỗi khi cập nhật trạng thái phỏng vấn của các ứng viên: {Detail}", dbEx.InnerException?.Message ?? dbEx.Message);
+            _logger.LogError(dbEx, "Lỗi khi cập nhật trạng thái thử việc: {Detail}", dbEx.InnerException?.Message ?? dbEx.Message);
+            return (false, "Không thể lưu trạng thái thử việc vào cơ sở dữ liệu.", null);
+        }
+
+        // Nếu nhân viên nghỉ sớm (<30 ngày), tự động ghi nhận vào bảng ExEmployees (nhân sự cũ)
+        // Dùng SQL không phụ thuộc tên cột khóa chính (Id / ExEmployeeId) để tương thích mọi bản DB
+        if (request.ProbationStatus == "Early_Resigned")
+        {
+            try
+            {
+                var empCode = !string.IsNullOrWhiteSpace(application.ConvertedEmployeeCode)
+                    ? application.ConvertedEmployeeCode.Trim()
+                    : $"NV-{application.ApplicationId.ToString()[..6].ToUpper()}";
+                var phoneNorm = application.PhoneNormalized ?? application.ContactPhone ?? application.Candidate?.Phone ?? "";
+                var citizenId = application.CitizenId ?? "";
+                var fullName = application.ContactName ?? application.Candidate?.FullName ?? "Nhân sự cũ";
+                var deptName = application.Job?.DepartmentNavigation?.DepartmentName ?? application.Job?.Department ?? "Phân xưởng sản xuất";
+                var reason = string.IsNullOrWhiteSpace(request.FeedbackNote)
+                    ? "Nghỉ sớm trong thời gian thử việc (<30 ngày)"
+                    : request.FeedbackNote.Trim();
+
+                await _context.Database.ExecuteSqlRawAsync(@"
+                    IF OBJECT_ID('dbo.ExEmployees', 'U') IS NOT NULL
+                    BEGIN
+                        IF EXISTS (SELECT 1 FROM dbo.ExEmployees WHERE EmployeeCode = {0})
+                        BEGIN
+                            UPDATE dbo.ExEmployees
+                            SET DepartmentName = {4},
+                                ResignedDate = CAST(GETUTCDATE() AS DATE),
+                                ResignationReason = {5}
+                            WHERE EmployeeCode = {0};
+                        END
+                        ELSE
+                        BEGIN
+                            INSERT INTO dbo.ExEmployees
+                                (EmployeeCode, CitizenId, PhoneNormalized, FullName, DepartmentName, ResignedDate, ResignationReason, IsEligibleForRehire, CreatedAt)
+                            VALUES
+                                ({0}, NULLIF({1}, ''), NULLIF({2}, ''), {3}, {4}, CAST(GETUTCDATE() AS DATE), {5}, 1, SYSUTCDATETIME());
+                        END
+                    END",
+                    empCode, citizenId, phoneNorm, fullName, deptName, reason);
+            }
+            catch (Exception exEmp)
+            {
+                _logger.LogWarning(exEmp, "Không thể tự động ghi nhân sự cũ vào bảng ExEmployees cho Application {AppId}", applicationId);
+            }
         }
 
         // Tính toán tỷ lệ thành công thử việc thực tế của vị trí tuyển dụng này
@@ -631,7 +679,9 @@ public class HrOperationsBusinessService : IHrOperationsBusinessService
             applicationId, request.ProbationStatus, accuracyRate);
 
         return (true,
-            $"Đã cập nhật đánh giá thử việc: {(request.ProbationStatus == "Passed_30Days" ? "Đạt thử việc 30 ngày" : "Nghỉ việc sớm")}. Tỷ lệ trụ lại thực tế của vị trí: {accuracyRate ?? 100}%",
+            request.ProbationStatus == "Passed_30Days"
+                ? $"Đã chốt đạt thử việc 30 ngày. Tỷ lệ giữ chân thực tế của vị trí: {accuracyRate ?? 100}%"
+                : $"Đã ghi nhận nghỉ việc sớm (<30 ngày) và lưu vào hồ sơ nhân sự cũ. Tỷ lệ giữ chân thực tế của vị trí: {accuracyRate ?? 100}%",
             accuracyRate);
     }
 
